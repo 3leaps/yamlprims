@@ -1,4 +1,24 @@
-# spec-v1.7 — unreleased draft specification
+# spec-v1.8 — unreleased draft specification
+
+Revision 1.8 replaces the WebAssembly TypeScript package with a native
+TypeScript implementation. Specification publication does not claim runtime
+implementation or qualification.
+
+- `1.8/E-1`: `@3leaps/yamlprims` becomes one dependency-free ECMAScript module
+  that uses no WebAssembly, no dynamic code evaluation and no platform-specific
+  built-in modules, with the same API and host value model. The WebAssembly ABI
+  leaves the contract.
+- `1.8/E-2`: the TypeScript 64 MiB WebAssembly wire and owned-weight domain is
+  removed; the configured `Limits` and `EmitLimits` are the only bounds. Python
+  bridge bounds are unchanged.
+- `1.8/E-3`: TypeScript implements the YAML 1.1 migration lint natively;
+  `yamlprims-lint/1` output is unchanged.
+- `1.8/E-4`: the Go and TypeScript engine ports must produce the selected
+  engine's events, markers and syntax-error kinds.
+- `1.8/E-5`: each implementation is compared with independently authored
+  expected bytes, not with the Rust encoder's output.
+
+## spec-v1.7 — tagged draft specification
 
 Revision 1.7 tightens loading to the YAML 1.2.2 tag rules, states plain JSON
 float digits, and confirms whole-envelope error parity. Specification

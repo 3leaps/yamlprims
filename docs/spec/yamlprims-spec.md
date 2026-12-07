@@ -1,10 +1,10 @@
 # yamlprims specification
 
-**Revision 1.7** · Status: Unreleased draft · License: CC0-1.0 (specification text)
+**Revision 1.8** · Status: Unreleased draft · License: CC0-1.0 (specification text)
 
-The tagged draft baseline is [revision 1.6](https://github.com/3leaps/yamlprims/blob/spec-v1.6/docs/spec/yamlprims-spec.md).
+The tagged draft baseline is [revision 1.7](https://github.com/3leaps/yamlprims/blob/spec-v1.7/docs/spec/yamlprims-spec.md).
 This draft contains the changes and decision status listed in §16. Existing
-profiles pinned to revisions 1.0 through 1.6 keep their original expectations;
+profiles pinned to revisions 1.0 through 1.7 keep their original expectations;
 they do not adopt this draft implicitly.
 
 **Specification release.** This is a proposed target contract, not a claim that
@@ -28,6 +28,10 @@ prefix, all during bounded source validation in event order (§3, §4.4, §7.1,
 §10.2, §11.1). It also states the digit selection and layout of plain JSON
 float text (§11.3) and that four-language byte parity covers the whole
 serialized error envelope, including `message` (§7.1, §11.1).
+Revision 1.8 replaces the WebAssembly TypeScript package with a native
+TypeScript implementation ([ADR-0006](../decisions/ADR-0006-native-typescript-implementation.md)) graded against the same
+independently authored expectations as Rust and Go, and removes the separate
+64 MiB WebAssembly resource domain (§2, §7.2, §9, §11.2, §11.4, §11.5, §13.2).
 
 This document is the normative contract for yamlprims: an owned YAML 1.2 data
 layer over a maintained, safe-Rust event parser. Its key words MUST, MUST NOT,
@@ -109,9 +113,16 @@ checked constructors (§3) / serde::Serialize (§8.2) / decode_wire (§11.1)
 - Under `Profile B` ([ADR-0004](../decisions/ADR-0004-profile-b-go-twin-and-wasm-pyo3-bindings.md)),
   the Rust core, Rust CLI, and `PyO3` Python extension are `#![forbid(unsafe_code)]`;
   the Go package (`github.com/3leaps/yamlprims/yaml`) is pure Go (`CGO_ENABLED=0`,
-  standard library only); and the TypeScript package (`@3leaps/yamlprims`) wraps
-  a zero-import `wasm32-unknown-unknown` module whose `#[allow(unsafe_code)]`
-  annotations are confined strictly to exported `#[no_mangle]` ABI entrypoints.
+  standard library only); and, under
+  [ADR-0006](../decisions/ADR-0006-native-typescript-implementation.md), the TypeScript
+  package (`@3leaps/yamlprims`) is a native TypeScript implementation: one
+  dependency-free ECMAScript module that uses no WebAssembly, no dynamic code
+  evaluation (`eval`, the `Function` constructor) and no platform-specific
+  built-in modules, needing only ECMAScript built-ins and
+  `TextEncoder`/`TextDecoder`.
+- The diagram names the Rust tree's engine. The Go and TypeScript trees each
+  carry an in-tree port of that engine (§9) and implement every other layer
+  natively against this specification.
 - MSRV: 1.88. The engine declares 1.81; its dependency closure is
   `arraydeque` and `smallvec`.
 
@@ -1181,7 +1192,7 @@ The sequence rules above are explicit exceptions to a uniform content-token
 start convention. They follow the selected engine's event markers; changing
 this convention requires a specification revision and new pinned expectations.
 
-**Host offsets.** The TypeScript binding adds `utf16Offset`, computed over the
+**Host offsets.** The TypeScript package adds `utf16Offset`, computed over the
 valid prefix and defined for `InvalidUtf8` too. Go uses byte offsets as they
 are.
 
@@ -1335,6 +1346,13 @@ The selected source is unmodified `granit-parser =2.0.0` with the features below
 
 Changing the engine or its pinned version requires requalification against
 the conformance suites (§13).
+
+The Go and TypeScript implementations each carry an in-tree port of this
+engine; the TypeScript port follows the Go port's structure, and `NOTICE`
+records the attribution. Under the options above, a port MUST produce the same
+events, event markers and syntax-error kinds as the selected engine. A
+divergence is an implementation defect to correct and qualify against §13, not
+a profile difference.
 
 The normative depth is the combined block/flow collection count in §6, not an
 engine's internal stack or separate flow/block counter. Keep finite engine
@@ -2253,8 +2271,8 @@ whenever `dec_opts.limits.max_input_bytes` accommodates the wire JSON length and
   `Encode*`, `DecodeWire`, `ToPlain`, `FromPlain`, `Marshal`, `MarshalWriter*`,
   `Emit*`, `EmitWriter*`, `EmitAllWriter*`, `EncodeIJSON*`, `LoadIJSON*`,
   `LintYAML11*`, and `EncodeLint*`.
-- **TypeScript (`@3leaps/yamlprims`).** Zero-import `wasm32-unknown-unknown`
-  package. A discriminated union on `kind`: `int.value` is a `bigint`;
+- **TypeScript (`@3leaps/yamlprims`).** Native TypeScript implementation
+  ([ADR-0006](../decisions/ADR-0006-native-typescript-implementation.md), §2). A discriminated union on `kind`: `int.value` is a `bigint`;
   `float.value` is a `number` built from `bits`; `mapping.entries` is a
   `Mapping` of `[Node, Node]` pairs. Errors are `YamlprimsError` with
   `byteOffset`, `utf16Offset`, `line`, `column`, `path`, and `related`. Exposes
@@ -2397,29 +2415,39 @@ closed with `InvalidUtf8` (`Site::NotSource { last_known: None }`):
 
 ### 11.4 Host-side conformance
 
-For every corpus case, each binding decodes the wire bytes; asserts its host
-values independently (bigint / `big.Int` equality, float bit patterns, tag
-URIs, key kinds, spans); and re-encodes canonically and compares the bytes
-with the Rust encoder's. The same suite covers error objects, paths, and the
-loss matrix.
+For every corpus case, each implementation and binding decodes the expected
+wire bytes; asserts its host values independently (bigint / `big.Int`
+equality, float bit patterns, tag URIs, key kinds, spans); and re-encodes
+canonically and compares the bytes with the case's expected bytes. Expected
+bytes and error envelopes are authored independently of every implementation
+(§13); none is generated from the Rust tree or any other tree. Comparing
+implementations with each other is an additional differential check, not a
+substitute for an expected result: a difference between implementations, or
+between an implementation and an expectation, is resolved against this
+specification. The same suite covers error objects, paths, and the loss matrix.
 
-### 11.5 WASM and `PyO3` native bridges (`Profile B`)
+### 11.5 Native TypeScript and the `PyO3` bridge (`Profile B`)
 
-Under [ADR-0004](../decisions/ADR-0004-profile-b-go-twin-and-wasm-pyo3-bindings.md),
-`yamlprims` ships a pure-Go twin rather than a `cgo` C ABI, a zero-import
-`wasm32-unknown-unknown` module for TypeScript, and a `#![forbid(unsafe_code)]`
-`PyO3` `abi3-py310` extension for Python:
+Under [ADR-0004](../decisions/ADR-0004-profile-b-go-twin-and-wasm-pyo3-bindings.md)
+and [ADR-0006](../decisions/ADR-0006-native-typescript-implementation.md),
+`yamlprims` ships a pure-Go twin rather than a `cgo` C ABI, a native TypeScript
+implementation, and a `#![forbid(unsafe_code)]` `PyO3` `abi3-py310` extension
+for Python:
 
-- **Zero-import WASM ABI (`bindings/typescript`).** Linear memory is bounded;
-  `options_reserve` and `input_reserve` enforce input and option ceilings before
-  copying bytes into linear memory. Entry points return status `0` (`documents`
-  wire envelope, `yamlprims-lint/1` JSON envelope, or UTF-8 payload), `1`
-  (`error` wire envelope), `2` (compact `output_limit_exceeded` / `internal`
-  fallback when even the error envelope exceeds `max_output_bytes`), or trap
-  recovery via fresh instance recreation. `parse(input, opts?)` and
-  `parseAll(input, opts?)` load single-document and multi-document streams and
-  project each document root through `toPlain`; `stringify(value, opts?)` and
-  `stringifyAll(values, opts?)` alias `dump` and `dumpAll`.
+- **Native TypeScript implementation (`bindings/typescript`).** Every
+  entrypoint runs in the caller's JavaScript realm over the package's own data
+  structures; there is no linear-memory bridge, status-code fallback or instance
+  recreation. The configured `Limits` and `EmitLimits` are the only resource
+  bounds, with the same defaults and refusals as Rust and Go across their full
+  domain. A `string` input is checked for unpaired UTF-16 surrogates
+  (`InvalidUtf8`) and encoded to UTF-8 before the §2 input gate; a `Uint8Array`
+  input is read as bytes. Because call-stack size differs between JavaScript
+  engines, recursion on the call stack MUST stay bounded by the configured
+  `max_depth` (at most 255) plus a constant; other walks use explicit heap
+  worklists (§3). `parse(input, opts?)` and `parseAll(input, opts?)` load
+  single-document and multi-document streams and project each document root
+  through `toPlain`; `stringify(value, opts?)` and `stringifyAll(values, opts?)`
+  alias `dump` and `dumpAll`.
 - **`PyO3` extension (`bindings/python`).** Releases the Python GIL during
   native parse/emit/projection/lint work and wraps native calls in
   `catch_unwind`, mapping status `2` to `OutputLimitExceeded` and status `3` to
@@ -2502,13 +2530,13 @@ Under [ADR-0004](../decisions/ADR-0004-profile-b-go-twin-and-wasm-pyo3-bindings.
     - Any other return type or any exception raised by `stream.write(...)` fails
       closed with `Internal` (`Site::NotSource { last_known: None }`).
 - **Host emission (`dump` / `dumpAll` / `stringify*` / `dump_all` / `safe_dump*`).**
-  While Rust (`emit*`) and Go (`Emit*`) emit directly from in-memory `Document`
-  / `Node` trees without wire serialization, TypeScript (`dump` / `dumpAll` /
-  `stringify` / `stringifyAll`) and Python (`dump` / `dump_all` / `safe_dump` /
-  `safe_dump_all`) run the §10.2 pre-order structural and `EmitLimits` validation
-  walk on the host side first, strip source-only metadata on the emission wire
+  Rust (`emit*`), Go (`Emit*`) and TypeScript (`dump` / `dumpAll` / `stringify` /
+  `stringifyAll`) emit directly from in-memory `Document` / `Node` trees without
+  wire serialization. Python (`dump` / `dump_all` / `safe_dump` /
+  `safe_dump_all`) runs the §10.2 pre-order structural and `EmitLimits` validation
+  walk on the host side first, strips source-only metadata on the emission wire
   envelope (`span: null`, `via: null`, `tag_start: null`,
-  `tag: { uri, handle: "", suffix: uri }`), and verify
+  `tag: { uri, handle: "", suffix: uri }`), and verifies
   `min_output_bytes = sum(string_utf8_bytes) + sum(rendered_tag_min_bytes(tag.uri)) <= max_output_bytes`
   (`OutputLimitExceeded`), where `rendered_tag_min_bytes(uri)` is
   `2 + (uri.len() - 18)` for non-empty `tag:yaml.org,2002:*` URIs and `uri.len()`
@@ -2526,30 +2554,19 @@ Under [ADR-0004](../decisions/ADR-0004-profile-b-go-twin-and-wasm-pyo3-bindings.
   `wire_cap = saturating_add(65_536, saturating_add(saturating_mul(max_nodes, 512), saturating_mul(max_output_bytes, 18)))`,
   and
   `owned_cap = saturating_add(65_536, saturating_add(saturating_mul(max_nodes, 128), saturating_mul(max_output_bytes, 4)))`.
-  On the 64-bit native `PyO3` bridge (`Python`), `max_input_bytes` and
+  On the 64-bit `PyO3` bridge, `max_input_bytes` and
   `max_owned_bytes` use `wire_cap` and `owned_cap` directly so wire framing
   never narrows `EmitLimits`, guaranteeing byte-identical YAML output and
   diagnostic parity with Rust and Go across the full `EmitLimits` domain for
-  equal `Document`/`Node` trees. On the 32-bit `wasm32` bridge (`TypeScript`),
-  linear memory is bounded, so the supported WASM emission domain is
-  `EmitLimits` intersected with a `64 MiB` (`67_108_864`-byte) canonical
-  wire-envelope and `64 MiB` logical-owned-weight ceiling
-  (`min(67_108_864, wire_cap)` and `min(67_108_864, owned_cap)`), mirroring
-  `Limits::wasm_safe()` on load: inputs whose wire JSON and logical owned
-  weight lie within that `64 MiB` WASM ceiling have byte-identical YAML output
-  and diagnostic parity across all four bindings, while inputs exceeding the
-  `64 MiB` WASM wire or owned ceiling fail deterministically with
-  `LimitExceeded(MaxInputBytes, configured: 67_108_864)` or
-  `LimitExceeded(MaxOwnedBytes, configured: 67_108_864)`
-  (`Site::NotSource { last_known: None }`).
+  equal `Document`/`Node` trees.
 - **Host YAML 1.1 migration lint (`lintYaml11` / `lint_yaml11` / `LintYAML11*`).**
-  Go implements `LintYAML11*` and `EncodeLint*` natively in pure Go; TypeScript
-  (`lintYaml11`, `encodeLint`) and Python (`lint_yaml11`, `encode_lint`) invoke
-  the native Rust `lint_yaml11` and `encode_lint` entrypoints across the WASM /
-  `PyO3` bridge, decoding the canonical `yamlprims-lint/1` JSON envelope (§11.7)
-  into host `LintResult` / `LintDiagnostic` structures (with TypeScript
-  additionally computing `utf16Offset` on each diagnostic's `span.start` and
-  `span.end` from the validated UTF-8 source).
+  Go (`LintYAML11*`, `EncodeLint*`) and TypeScript (`lintYaml11`, `encodeLint`)
+  implement the lint natively; TypeScript additionally computes `utf16Offset` on
+  each diagnostic's `span.start` and `span.end` from the validated UTF-8 source.
+  Python (`lint_yaml11`, `encode_lint`) invokes the native Rust `lint_yaml11` and
+  `encode_lint` entrypoints across the `PyO3` bridge, decoding the canonical
+  `yamlprims-lint/1` JSON envelope (§11.7) into host `LintResult` /
+  `LintDiagnostic` structures.
 
 ### 11.6 Strict RFC 7493 I-JSON projection
 
@@ -2894,8 +2911,8 @@ golden subset. Oracle acceptance is separate from specification acceptance.
   shortest-decimal/exponent float formatting (`1.0e+21`, `1.5e-7`, `1.0`,
   subnormals, and `2^53` boundaries). Assert byte-for-byte output identity for
   structurally equal `Document` / `Node` trees across Rust (`emit_all_with`),
-  Go (`EmitAllWith`), TypeScript (`dumpAll`), and Python (`dump_all`) within the
-  `64 MiB` WASM wire/owned domain, including dense host-bridge sequences
+  Go (`EmitAllWith`), TypeScript (`dumpAll`), and Python (`dump_all`), including
+  dense host-bridge sequences
   (`150,000`+ `null`/float nodes). Cover both `CompatQuoting::Yaml11Safe`
   (quoting `yes`/`no`/`on`/`off`/`y`/`n`, plain and underscored sexagesimals
   such as `10:20` and `1_0:20`, `0o`/`0x`/leading-zero octals, underscore- and
@@ -3027,21 +3044,38 @@ golden subset. Oracle acceptance is separate from specification acceptance.
 
 Policy and architecture decisions in this specification are recorded as decision
 records in the yamlprims repository under `docs/decisions/` (`ADR-0001` through
-`ADR-0005`).
+`ADR-0006`).
 
 ## 16. Errata
 
-Tagged revisions 1.0 through 1.6 remain preserved at their `spec-v1.x` tags.
+Tagged revisions 1.0 through 1.7 remain preserved at their `spec-v1.x` tags.
 Erratum numbering belongs to this public specification and restarts per revision;
-cross-document references use revision-qualified identifiers such as `1.7/E-1`.
+cross-document references use revision-qualified identifiers such as `1.8/E-1`.
 Specification publication and decision acceptance do not establish implementation
 qualification.
 
-### Revision 1.7 — unreleased draft
+### Revision 1.8 — unreleased draft
 
 These proposed contract updates require maintainer acceptance and corresponding
-conformance qualification. Historical tags (`spec-v1.0` through `spec-v1.6`) and
+conformance qualification. Historical tags (`spec-v1.0` through `spec-v1.7`) and
 their pinned profiles remain unchanged.
+
+| ID | Sections | Change from revision 1.7 |
+| --- | --- | --- |
+| E-1 | §2, §7.2, §11.2, §11.5 | Replace the zero-import `wasm32-unknown-unknown` TypeScript package with a native TypeScript implementation ([ADR-0006](../decisions/ADR-0006-native-typescript-implementation.md)): one dependency-free ECMAScript module using no WebAssembly, no dynamic code evaluation and no platform-specific built-in modules, with the same §11.2 surface and host value model. The WebAssembly ABI (reserve calls, status `0`/`1`/`2`, trap recovery by instance recreation) leaves the contract. |
+| E-2 | §11.5, §13.2 | Remove the TypeScript `64 MiB` WebAssembly wire and owned-weight domain and its `LimitExceeded(MaxInputBytes)` / `LimitExceeded(MaxOwnedBytes)` refusals at `configured: 67_108_864`. TypeScript emits natively from its node tree and is bounded only by the configured `Limits` and `EmitLimits`, with parity across their full domain. The `PyO3` bridge bounds are unchanged. |
+| E-3 | §11.5 | TypeScript implements the YAML 1.1 migration lint natively instead of calling the Rust entrypoints; `yamlprims-lint/1` output is unchanged. |
+| E-4 | §9 | The Go and TypeScript in-tree engine ports MUST produce the selected engine's events, event markers and syntax-error kinds under the pinned options. |
+| E-5 | §11.4 | Each implementation's re-encoded bytes are compared with independently authored expected bytes, not with the Rust encoder's output; comparison between implementations is an additional check, and differences are resolved against the specification. |
+
+Wire grammar version 1 (`yamlprims-value/1`), `yamlprims-lint/1`, the 81-code
+`SyntaxKind` vocabulary, the §6 subtree-weight formula and the Rust, Go and
+Python contracts are unchanged.
+
+### Revision 1.7 — tagged draft specification
+
+The following updates were incorporated in revision 1.7. Its immutable tag
+(`spec-v1.7`) and pinned profiles remain unchanged.
 
 | ID | Sections | Change from revision 1.6 |
 | --- | --- | --- |
