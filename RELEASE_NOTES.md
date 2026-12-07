@@ -14,9 +14,11 @@ implementation or qualification.
 - `1.8/E-3`: TypeScript implements the YAML 1.1 migration lint natively;
   `yamlprims-lint/1` output is unchanged.
 - `1.8/E-4`: the Go and TypeScript engine ports must produce the selected
-  engine's events, markers and syntax-error kinds.
-- `1.8/E-5`: each implementation is compared with independently authored
-  expected bytes, not with the Rust encoder's output.
+  engine's events, markers and syntax-error kinds; the specification governs a
+  conflict with the pinned engine.
+- `1.8/E-5`: each implementation is graded by operation (YAML-source cases
+  through the public operation, wire cases by decode and re-encode) against
+  independently authored expectations, not against the Rust encoder's output.
 
 ## spec-v1.7 — tagged draft specification
 

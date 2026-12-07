@@ -37,9 +37,11 @@ unchanged. Python remains a `PyO3` binding of the Rust core.
    from the validated source as today.
 4. **Engine.** The scanner and parser are an in-tree port of the engine the Go tree
    carries (itself a port of `granit-parser =2.0.0`), keeping its token, marker and
-   state structure so the two ports can be reviewed side by side. Attribution is
-   recorded in `NOTICE`. Under the §9 options the port reproduces the engine's events,
-   markers and syntax-error kinds.
+   state structure so the two ports can be reviewed side by side; that structure is
+   a porting choice. Attribution is recorded in `NOTICE`. Equivalence is required at
+   the parser output boundary (§9): under the pinned options the port produces the
+   engine's events, markers and syntax-error kinds, and the specification governs
+   any conflict with the pinned engine.
 5. **Limits.** The configured `Limits` and `EmitLimits` are the only bounds. The
    64 MiB WebAssembly wire and owned-weight domain of specification 1.7 §11.5, and its
    `LimitExceeded(..., configured: 67_108_864)` refusals, no longer apply to
@@ -58,6 +60,14 @@ unchanged. Python remains a `PyO3` binding of the Rust core.
    (§2, §7.2, §9, §11.2, §11.4, §11.5, §13.2). The WebAssembly package remains the shipped
    TypeScript surface until the native tree meets the acceptance criteria below; one
    release then replaces it. No release ships both.
+8. **Declaration timing.** Until the swap, `.fulmen/repo.yaml` and the package
+   documentation keep describing the shipped WebAssembly binding
+   (`typescript-wasm-binding`). Staging the native tree in the repository, including
+   switching the package build while qualification continues, does not declare it
+   operating. The change that swaps the package, made once the TypeScript tree runs in
+   locked CI against the common expectation baseline, replaces the WebAssembly
+   extension and binding description with `native-typescript-implementation`; the
+   release notes record the swap.
 
 ## Context
 

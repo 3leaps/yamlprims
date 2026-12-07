@@ -1349,10 +1349,14 @@ the conformance suites (§13).
 
 The Go and TypeScript implementations each carry an in-tree port of this
 engine; the TypeScript port follows the Go port's structure, and `NOTICE`
-records the attribution. Under the options above, a port MUST produce the same
-events, event markers and syntax-error kinds as the selected engine. A
-divergence is an implementation defect to correct and qualify against §13, not
-a profile difference.
+records the attribution. Equivalence is required at the parser output boundary:
+under the options above, a port MUST produce the same events, event markers and
+syntax-error kinds as the selected engine. A port's internal scanner state
+layout is a porting choice. This specification governs a conflict with the
+pinned engine, as the next paragraph states for collection depth. A differing
+event, source marker or syntax-error kind is a discrepancy to resolve against
+the relevant clause and an independently reviewed witness, then to correct and
+qualify against §13; it is not a profile difference.
 
 The normative depth is the combined block/flow collection count in §6, not an
 engine's internal stack or separate flow/block counter. Keep finite engine
@@ -2415,12 +2419,20 @@ closed with `InvalidUtf8` (`Site::NotSource { last_known: None }`):
 
 ### 11.4 Host-side conformance
 
-For every corpus case, each implementation and binding decodes the expected
-wire bytes; asserts its host values independently (bigint / `big.Int`
-equality, float bit patterns, tag URIs, key kinds, spans); and re-encodes
-canonically and compares the bytes with the case's expected bytes. Expected
-bytes and error envelopes are authored independently of every implementation
-(§13); none is generated from the Rust tree or any other tree. Comparing
+Every implementation and binding runs each shared case by operation and
+compares the outcome with the case's independently authored expectation:
+
+- **YAML-source cases.** The pinned YAML bytes and options go through the
+  public operation the case names (load, plain or I-JSON projection, emission
+  or lint), and the result bytes or refusal envelope are compared with the
+  expected ones. A wire round trip alone does not exercise the scanner.
+- **Wire cases.** The implementation decodes the expected wire bytes; asserts
+  its host values independently (bigint / `big.Int` equality, float bit
+  patterns, tag URIs, key kinds, spans); re-encodes canonically; and compares
+  the bytes with the expected bytes.
+
+Expected results and error envelopes are authored independently of every
+implementation (§13); none is generated from the Rust tree or any other tree. Comparing
 implementations with each other is an additional differential check, not a
 substitute for an expected result: a difference between implementations, or
 between an implementation and an expectation, is resolved against this
@@ -3065,8 +3077,8 @@ their pinned profiles remain unchanged.
 | E-1 | §2, §7.2, §11.2, §11.5 | Replace the zero-import `wasm32-unknown-unknown` TypeScript package with a native TypeScript implementation ([ADR-0006](../decisions/ADR-0006-native-typescript-implementation.md)): one dependency-free ECMAScript module using no WebAssembly, no dynamic code evaluation and no platform-specific built-in modules, with the same §11.2 surface and host value model. The WebAssembly ABI (reserve calls, status `0`/`1`/`2`, trap recovery by instance recreation) leaves the contract. |
 | E-2 | §11.5, §13.2 | Remove the TypeScript `64 MiB` WebAssembly wire and owned-weight domain and its `LimitExceeded(MaxInputBytes)` / `LimitExceeded(MaxOwnedBytes)` refusals at `configured: 67_108_864`. TypeScript emits natively from its node tree and is bounded only by the configured `Limits` and `EmitLimits`, with parity across their full domain. The `PyO3` bridge bounds are unchanged. |
 | E-3 | §11.5 | TypeScript implements the YAML 1.1 migration lint natively instead of calling the Rust entrypoints; `yamlprims-lint/1` output is unchanged. |
-| E-4 | §9 | The Go and TypeScript in-tree engine ports MUST produce the selected engine's events, event markers and syntax-error kinds under the pinned options. |
-| E-5 | §11.4 | Each implementation's re-encoded bytes are compared with independently authored expected bytes, not with the Rust encoder's output; comparison between implementations is an additional check, and differences are resolved against the specification. |
+| E-4 | §9 | Require equivalence at the parser output boundary: the Go and TypeScript in-tree engine ports MUST produce the selected engine's events, event markers and syntax-error kinds under the pinned options. Internal scanner state is a porting choice. This specification governs a conflict with the pinned engine; a differing event, marker or syntax-error kind is resolved against the relevant clause and an independently reviewed witness. |
+| E-5 | §11.4 | Grade each implementation by operation against independently authored expectations: YAML-source cases run the pinned bytes and options through the public operation and compare the result or refusal envelope; wire cases decode the expected wire bytes, re-encode canonically and compare. Rust output is no longer the comparison basis; comparison between implementations is an additional check, and differences are resolved against the specification. |
 
 Wire grammar version 1 (`yamlprims-value/1`), `yamlprims-lint/1`, the 81-code
 `SyntaxKind` vocabulary, the §6 subtree-weight formula and the Rust, Go and
