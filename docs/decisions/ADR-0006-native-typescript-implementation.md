@@ -64,7 +64,10 @@ unchanged. Python remains a `PyO3` binding of the Rust core.
 A WebAssembly module needs `'wasm-unsafe-eval'` under a strict Content Security Policy
 and is unavailable or restricted in some edge runtimes. It also forces a second,
 smaller resource domain (bounded linear memory) onto TypeScript callers. A native
-tree removes both. The cost is a third native implementation held in lockstep.
+tree removes both, together with the WebAssembly ABI entrypoints (the only `unsafe`
+code in a published package), the status-code fallback and trap recovery. The cost
+is a third native implementation held in lockstep: the TypeScript engine becomes a
+hand port, where today it is the Rust engine compiled.
 
 ## Consequences
 
@@ -80,14 +83,28 @@ tree removes both. The cost is a third native implementation held in lockstep.
 
 Before the native tree replaces the WebAssembly build:
 
+- Every shared conformance case carries an independently authored expected result,
+  or is listed as excluded with a reason. The release notes at the swap give the
+  counts.
 - The shared vectors and the pinned corpus profiles pass through a TypeScript driver,
   with byte-identical wire, plain, I-JSON, emitter and lint output and error envelopes.
-- Differential runs against Rust and Go over the shared vectors and stored corpora
-  show no unlisted differences.
+- The fuzz differential runs three ways (Rust, Go, TypeScript) with a TypeScript
+  driver over the stored fuzz corpora, with a per-input time bound so that
+  non-termination fails, and shows no unlisted differences.
+- A mutation fuzzing campaign against the TypeScript tree, sized like the campaigns
+  run on the Rust and Go trees, closes with no open findings.
+- Scaling tests show time linear in input size on the TypeScript tree, with the same
+  shapes as the Rust and Go scaling tests, covering string building, long digit runs
+  converted to `bigint`, and regular expressions applied to input text.
 - A runtime gate passes on supported Node.js releases, Deno, Bun, a headless browser
   under a Content Security Policy without `'unsafe-eval'` or `'wasm-unsafe-eval'`, and
   an edge worker runtime without Node.js compatibility.
 - The published package contains no WebAssembly, no dynamic code evaluation and no
   platform-specific module imports, checked by a scan of the packed tarball.
-- Throughput against the WebAssembly build is measured and published in
-  `docs/benchmarks.md`.
+- Throughput and peak memory against the WebAssembly build are measured on the
+  published benchmark profiles and recorded in `docs/benchmarks.md`. If either is
+  more than 2x worse, the swap returns to the maintainers for a decision before it
+  ships.
+- The release notes at the swap lead with the breaking changes: the six removed
+  exports and the removed 64 MiB refusals. They state that the previous minor
+  version remains the WebAssembly build. No WebAssembly subpath export is kept.
