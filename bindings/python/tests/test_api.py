@@ -713,9 +713,15 @@ class TestApi(unittest.TestCase):
         self.assertEqual(cm_ns_key.exception.kind, "type")
         self.assertEqual(
             cm_ns_key.exception.detail,
-            {"expected": "plain mapping string key", "found": "int"},
+            {"expected": "plain mapping string key", "found": "non-string key"},
         )
         self.assertEqual(cm_ns_key.exception.location(), Location(0, 1, 1))
+
+        # A Tagged key fails as Tagged first (spec §11.3, as §11.6 Rule 4).
+        with self.assertRaises(YamlprimsError) as cm_tag_key:
+            safe_load("!k 1: one\n")
+        self.assertEqual(cm_tag_key.exception.kind, "unknown_tag")
+        self.assertEqual(cm_tag_key.exception.location(), Location(3, 1, 4))
 
         # safe_dump / safe_dump_all with stream=None and with short-writing stream
         self.assertEqual(safe_dump({"flag": "yes"}), "flag: 'yes'\n")

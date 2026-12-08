@@ -3976,7 +3976,8 @@ export function toPlain(nodeOrDoc: Node | Document, options?: OptionsInput): unk
         const [k, v] = frame.entries[frame.idx]!;
         if (k.kind !== "string") {
           active.delete(frame.owner);
-          throw lossError(k, "non-string key");
+          // A Tagged key fails as Tagged first (§11.3, as §11.6 Rule 4).
+          throw lossError(k, k.kind === "tagged" ? "tagged value" : "non-string key");
         }
         try {
           assertWellFormedUnicode(k.value, "mapping key");
@@ -4173,7 +4174,8 @@ export function encodePlain(nodeOrDoc: Node | Document, options?: OptionsInput):
         const [k, v] = frame.entries[frame.idx]!;
         if (k.kind !== "string") {
           active.delete(frame.owner);
-          throw lossError(k, "non-string key");
+          // A Tagged key fails as Tagged first (§11.3, as §11.6 Rule 4).
+          throw lossError(k, k.kind === "tagged" ? "tagged value" : "non-string key");
         }
         if (frame.idx > 0) w.pushRaw(",");
         w.pushString(k.value);

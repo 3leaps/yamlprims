@@ -428,15 +428,23 @@ fn node_to_pyobject<'py>(py: Python<'py>, root: &Node) -> Result<Py<PyAny>, Erro
                     results.push(dict.into_any());
                 } else {
                     let (k_node, v_node) = entries[idx];
+                    // A Tagged key fails as Tagged first (§11.3, as §11.6 Rule 4).
+                    if matches!(k_node.value(), Value::Tagged(_)) {
+                        let err = Error::new(
+                            ErrorKind::UnknownTag,
+                            node_site(k_node),
+                            "tagged values are rejected in plain host conversion",
+                        );
+                        return Err(attach_via(k_node, err));
+                    }
                     let Value::String(k_str) = k_node.value() else {
-                        let found = k_node.value().kind_name().to_owned();
                         let err = Error::new(
                             ErrorKind::Type {
                                 expected: "plain mapping string key".to_owned(),
-                                found: found.clone(),
+                                found: "non-string key".to_owned(),
                             },
                             node_site(k_node),
-                            format!("expected plain mapping string key, found {found}"),
+                            "expected plain mapping string key, found non-string key",
                         );
                         return Err(attach_via(k_node, err));
                     };

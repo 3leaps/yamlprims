@@ -3292,7 +3292,8 @@ def to_plain(
                 if k.kind != "string":
                     active_ids.discard(map_id)
                     active_ids.discard(nid)
-                    raise _loss_error(k, "non-string key")
+                    # A Tagged key fails as Tagged first (§11.3, as §11.6 Rule 4).
+                    raise _loss_error(k, "tagged value" if k.kind == "tagged" else "non-string key")
                 try:
                     k.value.encode("utf-8", errors="strict")
                 except UnicodeEncodeError:
@@ -3430,7 +3431,8 @@ def encode_plain(
                 if k.kind != "string":
                     active_ids.discard(map_id)
                     active_ids.discard(nid)
-                    raise _loss_error(k, "non-string key")
+                    # A Tagged key fails as Tagged first (§11.3, as §11.6 Rule 4).
+                    raise _loss_error(k, "tagged value" if k.kind == "tagged" else "non-string key")
                 if idx > 0:
                     w.push_raw(",")
                 w.push_string(k.value)

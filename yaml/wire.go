@@ -1077,6 +1077,10 @@ func writePlainNode(o *outBuf, root *Node) *Error {
 				}
 			} else {
 				e := &f.entries[f.idx]
+				// A Tagged key fails as Tagged first (§11.3, as §11.6 Rule 4).
+				if e.Key.value.kind == ValueKindTagged {
+					return plainLossError(&e.Key, "tagged value")
+				}
 				if e.Key.value.kind != ValueKindString {
 					return plainLossError(&e.Key, "non-string key")
 				}
@@ -1212,6 +1216,10 @@ func toPlainNode(n *Node, lastKnown *Location) (any, *Error) {
 			for i := range n.value.m.entries {
 				k := &n.value.m.entries[i].Key
 				v := &n.value.m.entries[i].Value
+				// A Tagged key fails as Tagged first (§11.3, as §11.6 Rule 4).
+				if k.value.kind == ValueKindTagged {
+					return nil, toPlainLoss(k, lastKnown, "tagged value")
+				}
 				if k.value.kind != ValueKindString {
 					return nil, toPlainLoss(k, lastKnown, "non-string key")
 				}

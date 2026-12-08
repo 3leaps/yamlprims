@@ -707,6 +707,10 @@ fn plain<'a>(o: &mut Out, root: &'a Node) -> Result<(), Error> {
                     o.push("}")?;
                 } else {
                     let (k, v) = &entries[idx];
+                    // A Tagged key fails as Tagged first (§11.3, as §11.6 Rule 4).
+                    if matches!(k.value, Value::Tagged(_)) {
+                        return Err(loss(k, "tagged value"));
+                    }
                     let Value::String(ks) = &k.value else {
                         return Err(loss(k, "non-string key"));
                     };
