@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"unicode/utf8"
 )
 
 // EventKind identifies the type of a parser Event.
@@ -1035,6 +1036,49 @@ type Engine struct {
 	bom         int
 	maxDepth    int
 	nativeDepth int
+	// bomLines holds, for each line of input that starts with a U+FEFF, the
+	// column correction for markers after it (see loc).
+	bomLines map[int]*bomLine
+}
+
+// bomLine records a line of input that starts with one or more U+FEFF.
+type bomLine struct {
+	start int // byte offset of the line start in input
+	after int // byte offset just after the leading U+FEFF run
+	delta int // column correction, valid when known
+	known bool
+}
+
+// findBOMLines returns the lines of input (1-based, LF, CR and CRLF breaks)
+// that start with U+FEFF, or nil if there are none.
+func findBOMLines(input string) map[int]*bomLine {
+	const bomBytes = "\xEF\xBB\xBF"
+	if !strings.Contains(input, bomBytes) {
+		return nil
+	}
+	var out map[int]*bomLine
+	line, start := 1, 0
+	for {
+		if strings.HasPrefix(input[start:], bomBytes) {
+			after := start
+			for strings.HasPrefix(input[after:], bomBytes) {
+				after += len(bomBytes)
+			}
+			if out == nil {
+				out = make(map[int]*bomLine)
+			}
+			out[line] = &bomLine{start: start, after: after}
+		}
+		i := strings.IndexAny(input[start:], "\r\n")
+		if i < 0 {
+			return out
+		}
+		next := start + i + 1
+		if input[start+i] == '\r' && next < len(input) && input[next] == '\n' {
+			next++
+		}
+		line, start = line+1, next
+	}
 }
 
 // New constructs an Engine over a BOM-stripped UTF-8 string and its BOM byte
@@ -1047,6 +1091,7 @@ func New(input string, bom int, opts Options) *Engine {
 		bom:         bom,
 		maxDepth:    opts.Limits.MaxDepth,
 		nativeDepth: nativeDepth,
+		bomLines:    findBOMLines(input),
 	}
 }
 
@@ -1236,10 +1281,23 @@ func (e *Engine) loc(m Marker) (Location, *Error) {
 	if !m.hasByteOffset {
 		return Location{}, newInternalError("parser emitted a marker without a byte offset on slice input")
 	}
+	column := m.col + 1
+	// Spec §7.2 counts columns in Unicode scalar values from the line start;
+	// only the stripped initial BOM is not a column. The scanner skips a
+	// document-prefix U+FEFF at the start of a line without counting it, so
+	// a marker after such a run is corrected by the run's skipped length,
+	// measured once per line.
+	if bl := e.bomLines[m.line]; bl != nil && m.byteOffset >= bl.after {
+		if !bl.known {
+			bl.delta = utf8.RuneCountInString(e.input[bl.start:m.byteOffset]) + 1 - column
+			bl.known = true
+		}
+		column += bl.delta
+	}
 	return Location{
 		ByteOffset: m.byteOffset + e.bom,
 		Line:       m.line,
-		Column:     m.col + 1,
+		Column:     column,
 	}, nil
 }
 

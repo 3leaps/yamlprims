@@ -34,6 +34,7 @@ and package releases adhere to [Semantic Versioning](https://semver.org/spec/v2.
 
 ### Fixed
 
+- A U+FEFF at the start of a line other than the initial byte order mark now counts as a column, as `spec-v1.8 §7.2` states (only the stripped initial BOM on line 1 is not a column), in all four bindings. Columns after a document-prefix BOM on a later line, or after a second BOM on line 1, are one greater per such BOM than before. Byte offsets and lines are unchanged.
 - A literal or folded block scalar that ends at end of input without a final line break no longer gains a line feed that is not in the source, in all four bindings. `k: |\n  x` now loads as `"x"` (was `"x\n"`), for clip and keep chomping alike, and a keep scalar whose only line break is the header's, followed by spaces (`k: |+\n   `), loads as `""` (was `"\n"`). Strip chomping and scalars followed by a line break are unchanged (YAML 1.2.2 production [165]; `spec-v1.8 §7.2`).
 
 ### Security

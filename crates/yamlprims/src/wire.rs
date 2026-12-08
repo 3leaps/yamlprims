@@ -597,7 +597,11 @@ fn loss(n: &Node, what: &str) -> Error {
             found: what.into(),
         },
     };
-    Error::not_source(kind, loc, format!("cannot write {what} as plain JSON without loss"))
+    Error::not_source(
+        kind,
+        loc,
+        format!("cannot write {what} as plain JSON without loss"),
+    )
 }
 
 enum PlainWriteFrame<'a> {

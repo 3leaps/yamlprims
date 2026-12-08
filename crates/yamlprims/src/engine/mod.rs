@@ -8,6 +8,7 @@ use crate::resolve::TagClass;
 use crate::value::{Location, Span, Tag};
 use granit_parser::{Event as GEvent, Marker, Parser, ScanError, Tag as GTag};
 use std::borrow::Cow;
+use std::cell::Cell;
 
 const YAML_NS: &str = "tag:yaml.org,2002:";
 
@@ -188,7 +189,56 @@ pub(crate) struct Engine<'a> {
     input: &'a str,
     bom: usize,
     opts: &'a Options,
+    /// Lines of input that start with U+FEFF, in line order (see `loc`).
+    bom_lines: Vec<BomLine>,
 }
+
+/// A line of input that starts with one or more U+FEFF.
+struct BomLine {
+    line: usize,
+    /// Byte offset of the line start in input.
+    start: usize,
+    /// Byte offset just after the leading U+FEFF run.
+    after: usize,
+    /// Column correction for markers at or after `after`, once measured.
+    delta: Cell<Option<usize>>,
+}
+
+/// The lines of input (1-based; LF, CR and CRLF breaks) that start with
+/// U+FEFF.
+fn find_bom_lines(input: &str) -> Vec<BomLine> {
+    const BOM: &str = "\u{feff}";
+    let mut out = Vec::new();
+    if !input.contains(BOM) {
+        return out;
+    }
+    let src = input.as_bytes();
+    let (mut line, mut start) = (1usize, 0usize);
+    loop {
+        if input[start..].starts_with(BOM) {
+            let mut after = start;
+            while input[after..].starts_with(BOM) {
+                after += BOM.len();
+            }
+            out.push(BomLine {
+                line,
+                start,
+                after,
+                delta: Cell::new(None),
+            });
+        }
+        let Some(i) = src[start..].iter().position(|&b| b == b'\n' || b == b'\r') else {
+            return out;
+        };
+        let mut next = start + i + 1;
+        if src[start + i] == b'\r' && src.get(next) == Some(&b'\n') {
+            next += 1;
+        }
+        line += 1;
+        start = next;
+    }
+}
+
 impl<'a> Engine<'a> {
     pub(crate) fn new(input: &'a str, bom: usize, opts: &'a Options) -> Self {
         Self {
@@ -196,6 +246,7 @@ impl<'a> Engine<'a> {
             input,
             bom,
             opts,
+            bom_lines: find_bom_lines(input),
         }
     }
     fn parser(input: &'a str, opts: &Options) -> Parser<'a, granit_parser::StrInput<'a>> {
@@ -221,10 +272,36 @@ impl<'a> Engine<'a> {
         let b = m
             .byte_offset()
             .ok_or_else(|| internal("marker without byte offset"))?;
+        let mut column = m.col() + 1;
+        // Spec §7.2 counts columns in Unicode scalar values from the line
+        // start; only the stripped initial BOM is not a column. The engine
+        // skips a document-prefix U+FEFF at the start of a line without
+        // counting it, so a marker after such a run is corrected by the run's
+        // skipped length, measured once per line.
+        if let Ok(i) = self.bom_lines.binary_search_by_key(&m.line(), |l| l.line) {
+            let bl = &self.bom_lines[i];
+            if b >= bl.after {
+                let delta = match bl.delta.get() {
+                    Some(d) => d,
+                    None => {
+                        let chars = self
+                            .input
+                            .get(bl.start..b)
+                            .ok_or_else(|| internal("marker outside input"))?
+                            .chars()
+                            .count();
+                        let d = (chars + 1).saturating_sub(column);
+                        bl.delta.set(Some(d));
+                        d
+                    }
+                };
+                column += delta;
+            }
+        }
         Ok(Location {
             byte_offset: b + self.bom,
             line: m.line(),
-            column: m.col() + 1,
+            column,
         })
     }
 
@@ -403,7 +480,9 @@ impl<'a> Engine<'a> {
             }
         }
         let line_text = &before[line_start..];
-        let column = line_text.trim_start_matches('\u{feff}').chars().count() + 1;
+        // Every U+FEFF in input is a column (spec §7.2); the stripped initial
+        // BOM is not part of input.
+        let column = line_text.chars().count() + 1;
         let detail = match kind {
             SyntaxKind::ExpectedWhitespace => "expected whitespace",
             _ => EXPECTED_TAG_DIRECTIVE_BANG_DETAIL,
