@@ -1,10 +1,10 @@
 # yamlprims specification
 
-**Revision 1.8** · Status: Unreleased draft · License: CC0-1.0 (specification text)
+**Revision 1.9** · Status: Unreleased draft · License: CC0-1.0 (specification text)
 
-The tagged draft baseline is [revision 1.7](https://github.com/3leaps/yamlprims/blob/spec-v1.7/docs/spec/yamlprims-spec.md).
+The tagged draft baseline is [revision 1.8](https://github.com/3leaps/yamlprims/blob/spec-v1.8/docs/spec/yamlprims-spec.md).
 This draft contains the changes and decision status listed in §16. Existing
-profiles pinned to revisions 1.0 through 1.7 keep their original expectations;
+profiles pinned to revisions 1.0 through 1.8 keep their original expectations;
 they do not adopt this draft implicitly.
 
 **Specification release.** This is a proposed target contract, not a claim that
@@ -32,6 +32,12 @@ Revision 1.8 replaces the WebAssembly TypeScript package with a native
 TypeScript implementation ([ADR-0006](../decisions/ADR-0006-native-typescript-implementation.md)) graded against the same
 independently authored expectations as Rust and Go, and removes the separate
 64 MiB WebAssembly resource domain (§2, §7.2, §9, §11.2, §11.4, §11.5, §13.2).
+Revision 1.9 states what earlier revisions left open: the error `path` of
+construction errors, the related span of an alias-copy depth refusal, the
+`MergeSource` site, `Via::Merge` placement, an inexact `!!float` integer, the
+start of a block mapping whose first key has properties, one empty keep
+scalar anchor, and plain projection error sites, `found` text and check order
+(§4.3, §5.3, §5.4, §7.1, §7.2, §11.3).
 
 This document is the normative contract for yamlprims: an owned YAML 1.2 data
 layer over a maintained, safe-Rust event parser. Its key words MUST, MUST NOT,
@@ -320,7 +326,8 @@ affect resolution. A major version other than 1 is an
   the Int range. Its exact integer value is converted, and it is accepted only
   if exactly representable as binary64:
   `!!float 340282366920938463463374607431768211456` is 2^128. Because the integer value
-  is converted, `!!float -0` is +0.0.
+  is converted, `!!float -0` is +0.0. An integer literal that is not exactly
+  representable as binary64 is `TagValueMismatch` at `tag_start`.
 
 ### 4.4 Other tags
 
@@ -461,7 +468,9 @@ resolution.
   2. The directive's value MUST be a mapping or a sequence of mappings.
      Aliased and inline forms are both accepted. A mapping may be untagged or
      `!!map`. Anything else, including custom-tagged mappings, is a
-     `MergeSource` error.
+     `MergeSource` error, located at the start of the offending node (the
+     directive's value, or the sequence item that is not a mapping) with the
+     directive key's span as its `merge_directive` related span.
   3. Merges apply bottom-up: a source mapping's own merges are complete before
      it is merged elsewhere.
   4. Explicit keys win wherever they appear relative to the directive. Among
@@ -476,7 +485,8 @@ resolution.
      `max_owned_bytes`. This holds even when an implementation moves rather
      than copies the nodes, for inline and aliased sources alike, and again at
       each level of nested merges. Shadowed entries incur no merge-copy charge. Each
-      merged-in entry carries `Via::Merge { directive }`.
+      merged-in entry carries `Via::Merge { directive }` on both its key node
+      and its value node; `directive` is the merge directive key's source span.
 
 Under `Apply`, the directive key, source containers and their children are
 constructed and charged as written, including one source-entry overhead for the
@@ -519,6 +529,9 @@ for the other in a later anchor registration or alias-copy preflight.
 
   Here `p` counts collection ancestors at the alias position (§6). A violation
   uses the alias use site's start, the violated limit and its configured value.
+  A `max_depth` violation also carries an `anchor_definition` related span: the
+  source span of the alias's target definition. The node, expanded-node and
+  owned-byte violations carry no related span.
   Checked arithmetic overflow fails that bound at the same priority. No copy
   may begin until every applicable check succeeds. The same node, expanded-node,
   owned-byte order applies to merged-entry copies after capacity admission;
@@ -876,6 +889,16 @@ formatted message. The supplied kind and site are retained. `location()` returns
 `Some(location)` only for `Site::Source`, never `last_known` as the offending
 location.
 
+**Error paths.** An error raised while constructing a node (§7.1 phase 5),
+whether during loading, `load_ijson*` construction or YAML 1.1 lint
+collection, carries in `path` the location of the node at its site, by the
+§10.3 path rules: `[]` at the document root, `Index(i)` into sequence item
+`i`, and `Key(k)` into the value of the entry whose key is `k`. An error at a
+mapping key, at a merge directive, or inside a merge directive's value
+carries the path of the enclosing mapping. Errors from phases 1 to 4 and
+from the plain (§11.3) and I-JSON (§11.6) projection walks carry `path: []`.
+Typed conversion errors carry the path to the node being converted (§8.1).
+
 Custom deserializers construct errors through
 `<Error as serde::de::Error>::custom(message)` and the other Serde error trait
 constructors. Before attribution, these use
@@ -1065,6 +1088,7 @@ budgets. These local orders do not reorder failures across validation phases.
 | Thing                            | Location rule                                                                                                                                                                                                                                                                                                                                      |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Scalar / collection node         | `start` = first content byte (after tag and anchor properties); `end` = exclusive end of content                                                                                                                                                                                                                                                   |
+| Block mapping start              | the first token of its first entry: the first key's first property (tag or anchor) if it has one, otherwise the key's content, or `?` for an explicit key. `!t k: v` and `&a k: v` start at byte 0; `x:⏎  !t k: v` at `!t`. |
 | Ordinary block sequence start    | the first `-`: this includes a sequence indented under its parent, a top-level sequence, or a sequence nested in a sequence item. `k:⏎  - x` starts at `-`; `k:⏎  - - x` at the outer `-`; `- - x` at the first `-`.                                                                                                                               |
 | Indentless block sequence start  | a mapping value at its key's own indentation starts at the first token after its first `-`: `k:⏎- x` at `x`; `k:⏎- !t x` at `!t`; `k:⏎- &a x` at `&a`; `k:⏎- *a` at `*a`; `k:⏎- - x` at the inner `-`. An omitted first item (`k:⏎-⏎- x`) starts at the line break after the `-`; `k:⏎- # c⏎  x` starts at the line break ending the comment line. |
 | Flow sequence start              | `[`; a sequence's own properties remain in `tag_start`.                                                                                                                                                                                                                                                                                            |
@@ -1126,6 +1150,10 @@ line-break bytes; the surrounding quotes are not part of the input.
 | `"k: \|\r\n\r\nx: 1\r\n"` | `[4, 4)` | `""` |
 | `"k: \| # c\n\nx: 1\n"` | `[8, 8)` | `""` |
 | `"- \|\n\n- a\n"` | `[3, 3)` | `""` |
+
+A keep header followed only by spaces at end of input, `"k: \|+\n   "`, has the
+span `[3, 5)` (the engine-derived start and the end of its line) and the value
+`""` (§7.2 "Keep chomping at EOF").
 
 **Omitted scalar children and zero-width empty scalars.** Normalize a zero-width
 omitted or empty scalar node when its engine marker directly follows line breaks,
@@ -2311,6 +2339,14 @@ below. Use the `Node`/`Document` model or the wire format for lossless data.
 | Tagged | **error** (`UnknownTag`) | **error** (`UnknownTag`) | **error** (`UnknownTag`) |
 | spans, `via`, `tag_start` | dropped (documented) | dropped (documented) | dropped (documented) |
 
+**Plain projection errors.** Every plain projection (in-memory `toPlain`,
+`to_plain`, `ToPlain`, `safe_load*`, `parse*`, and the JSON text writers)
+reports a loss at the offending node's `span.start`. A non-String mapping key
+is `Type { expected: "plain mapping string key", found: "non-string key" }`
+at the key's `span.start`. A Tagged mapping key is reported as a Tagged node
+(`UnknownTag`), which takes precedence over the non-String key check, as in
+§11.6 Rule 4.
+
 **Float text in plain JSON (`encode_plain`, `dump --plain`).** Signed zero is
 written `0.0` or `-0.0`. For a finite nonzero Float, plain JSON text MUST use
 the fewest significant decimal digits that round back to the same binary64
@@ -3051,6 +3087,10 @@ golden subset. Oracle acceptance is separate from specification acceptance.
    until a concrete consumer requires them.
 2. **Limits.** The §6 and §10.2 defaults remain subject to empirical peak-memory
    and latency measurement across target workloads.
+3. **Engine-delegated syntax diagnostics.** For several malformed directive,
+   comment, flow and scalar shapes, §7.1 and §9 leave the `SyntaxKind` and
+   marker to the pinned engine. Naming them per shape would let every
+   implementation be graded against independent expectations for them.
 
 ## 15. Decisions
 
@@ -3060,17 +3100,35 @@ records in the yamlprims repository under `docs/decisions/` (`ADR-0001` through
 
 ## 16. Errata
 
-Tagged revisions 1.0 through 1.7 remain preserved at their `spec-v1.x` tags.
+Tagged revisions 1.0 through 1.8 remain preserved at their `spec-v1.x` tags.
 Erratum numbering belongs to this public specification and restarts per revision;
-cross-document references use revision-qualified identifiers such as `1.8/E-1`.
+cross-document references use revision-qualified identifiers such as `1.9/E-1`.
 Specification publication and decision acceptance do not establish implementation
 qualification.
 
-### Revision 1.8 — unreleased draft
+### Revision 1.9 — unreleased draft
 
 These proposed contract updates require maintainer acceptance and corresponding
-conformance qualification. Historical tags (`spec-v1.0` through `spec-v1.7`) and
+conformance qualification. Historical tags (`spec-v1.0` through `spec-v1.8`) and
 their pinned profiles remain unchanged.
+
+| ID | Sections | Change from revision 1.8 |
+| --- | --- | --- |
+| E-1 | §7.1, §11.1 | State `path` for construction errors (loading, `load_ijson*` construction, lint collection) by the §10.3 rules, with the enclosing mapping for key, merge-directive and merge-source errors, and `[]` for phases 1 to 4 and the plain and I-JSON projection walks. Revision 1.8 stated a path only for typed conversion and lint diagnostics. |
+| E-2 | §5.4 | An alias-copy `max_depth` refusal carries an `anchor_definition` related span; the other alias-copy refusals carry none. |
+| E-3 | §4.3 | An integer literal under `!!float` that is not exactly representable as binary64 is `TagValueMismatch` at `tag_start`. |
+| E-4 | §5.3 | `MergeSource` is located at the offending node's start with the directive key's span as `merge_directive`; `Via::Merge` is on both the key and the value of a merged-in entry, with the directive key's span. |
+| E-5 | §7.2 | A block mapping starts at the first token of its first entry, including the first key's tag or anchor; pin the span of an empty keep scalar followed only by spaces at end of input. |
+| E-6 | §11.3 | Plain projections locate losses at `span.start`, give a non-String key `found: "non-string key"`, and report a Tagged key as `UnknownTag` before the non-String key check (as §11.6 Rule 4). Revision 1.8 stated these only for the `PyO3` walk (§11.5) and did not order the checks. |
+| E-7 | §14 | Record engine-delegated syntax diagnostics as an open question. |
+
+Wire grammar version 1, `yamlprims-lint/1`, the 81-code `SyntaxKind` vocabulary
+and the §6 subtree-weight formula are unchanged.
+
+### Revision 1.8 — tagged draft specification
+
+The following updates were incorporated in revision 1.8. Its immutable tag
+(`spec-v1.8`) and pinned profiles remain unchanged.
 
 | ID | Sections | Change from revision 1.7 |
 | --- | --- | --- |

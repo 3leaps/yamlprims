@@ -1,4 +1,23 @@
-# spec-v1.8 — unreleased draft specification
+# spec-v1.9 — unreleased draft specification
+
+Revision 1.9 settles behavior that earlier revisions left open. Specification
+publication does not claim runtime implementation or qualification.
+
+- `1.9/E-1`: construction errors carry `path` to the node at their site (the
+  enclosing mapping for key and merge errors); phases 1 to 4 and the plain and
+  I-JSON projection walks carry `[]`.
+- `1.9/E-2`: an alias-copy `max_depth` refusal carries an `anchor_definition`
+  related span.
+- `1.9/E-3`: an inexact integer under `!!float` is `TagValueMismatch` at the tag.
+- `1.9/E-4`: `MergeSource` location and related span; `Via::Merge` on both the
+  key and the value of a merged-in entry.
+- `1.9/E-5`: block mapping start with first-key properties; one empty keep
+  scalar anchor.
+- `1.9/E-6`: plain projection error sites, `found: "non-string key"`, and
+  `UnknownTag` before the non-String key check for a Tagged key.
+- `1.9/E-7`: engine-delegated syntax diagnostics recorded as an open question.
+
+## spec-v1.8 — tagged draft specification
 
 Revision 1.8 replaces the WebAssembly TypeScript package with a native
 TypeScript implementation. Specification publication does not claim runtime
