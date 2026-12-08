@@ -1,7 +1,7 @@
 ---
 id: ADR-0006
 title: Native TypeScript implementation
-status: proposed
+status: accepted
 supersedes_in_part: [ADR-0004]
 date: 2026-12-07
 ---
