@@ -3,6 +3,7 @@ id: ADR-0004
 title: Profile B pure-Go twin and isolated WASM/PyO3 bindings
 status: accepted
 supersedes_in_part: [ADR-0002, SecDR-0001]
+superseded_in_part_by: ADR-0006
 date: 2026-11-04
 ---
 
