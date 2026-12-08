@@ -446,12 +446,17 @@ func TestOrdinaryVsIndentlessSequenceSpansAndBOMCoordinates(t *testing.T) {
 
 func TestBlockScalarChompingAndTagClassification(t *testing.T) {
 	opts := DefaultOptions()
-	// EOF keep-chomping with indented whitespace-only line vs header-only.
+	// EOF keep-chomping: an indented whitespace-only tail without a line break
+	// adds no break (spec §7.2), the same as a header-only scalar.
 	cases := []struct {
 		src  string
 		want string
 	}{
-		{"- |+\n  ", "\n"},
+		{"- |+\n  ", ""},
+		{"- |+\n  x", "x"},
+		{"- |\n  x", "x"},
+		{"- >\n  x\n  y", "x y"},
+		{"- |+\n  x\n\n  ", "x\n\n"},
 		{"- |+\n", ""},
 		{"- |-\n  hello\n\n", "hello"},
 		{"- |\n  hello\n\n", "hello\n"},

@@ -31,6 +31,10 @@ and package releases adhere to [Semantic Versioning](https://semver.org/spec/v2.
 - A `%TAG` directive whose named handle uses a character outside `[0-9A-Za-z-]` (such as `_`) is refused as `Syntax(ExpectedTagDirectiveBang)` at the directive, used or not, and a tag using such a handle as `Syntax(InvalidTagTerminator)` at the tag. Underscores in primary local tags, suffixes and URIs are unchanged (`spec-v1.7 §4.4`, `§7.1`).
 - A `%TAG` directive whose prefix immediately follows its handle is refused as `Syntax(ExpectedWhitespace)` at the first prefix character, whether or not the handle is used; a space or tab separator is required (`spec-v1.7 §7.1`).
 
+### Fixed
+
+- A literal or folded block scalar that ends at end of input without a final line break no longer gains a line feed that is not in the source, in all four bindings. `k: |\n  x` now loads as `"x"` (was `"x\n"`), for clip and keep chomping alike, and a keep scalar whose only line break is the header's, followed by spaces (`k: |+\n   `), loads as `""` (was `"\n"`). Strip chomping and scalars followed by a line break are unchanged (YAML 1.2.2 production [165]; `spec-v1.8 §7.2`).
+
 ### Security
 
 - [GHSA-5v8m-gxw9-c82j](https://github.com/3leaps/yamlprims/security/advisories/GHSA-5v8m-gxw9-c82j) covers the Go block scalar indentation fix released in 0.3.1 (Go module `github.com/3leaps/yamlprims`, versions 0.1.0 through 0.3.0). It names the affected functions, which include the `Unmarshal` and `LintYAML11` families as well as the `Load` functions.

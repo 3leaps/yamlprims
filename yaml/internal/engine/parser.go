@@ -1183,7 +1183,53 @@ func (e *Engine) Next() (Event, EventSpan, bool, *Error) {
 	if err != nil {
 		return Event{}, EventSpan{}, false, err
 	}
+	if ev.Kind == EventScalar && (ev.ScalarStyle == ScalarStyleLiteral || ev.ScalarStyle == ScalarStyleFolded) &&
+		blockScalarEOFLineFeed(e.input, raw, ev.Value) {
+		ev.Value = ev.Value[:len(ev.Value)-1]
+	}
 	return ev, span, true, nil
+}
+
+// blockScalarEOFLineFeed reports whether the scanner appended a line feed
+// that is not in the source to a block scalar ending at end of input. The
+// engine adds one when the scalar's last content line ends at end of input,
+// and for a keep scalar with no content lines whose only line break is the
+// header's, followed by blanks. YAML 1.2.2 production [165] matches end of
+// input without a line break, so spec §7.2 adds none at end of input.
+func blockScalarEOFLineFeed(input string, raw rawSpan, value string) bool {
+	if len(input) == 0 || len(value) == 0 || value[len(value)-1] != '\n' {
+		return false
+	}
+	if !raw.end.hasByteOffset || raw.end.byteOffset != len(input) || !raw.start.hasByteOffset {
+		return false
+	}
+	last := input[len(input)-1]
+	if last == '\n' || last == '\r' {
+		return false
+	}
+	lineStart := strings.LastIndexAny(input, "\r\n") + 1
+	for i := lineStart; i < len(input); i++ {
+		if input[i] != ' ' && input[i] != '\t' {
+			// The last line has content, so the scalar's last content line
+			// ends at end of input.
+			return true
+		}
+	}
+	// A blanks-only last line: only the keep scalar with no content lines,
+	// whose only break is the header's, gets a line feed.
+	breaks := 0
+	for i := raw.start.byteOffset; i < len(input); i++ {
+		switch input[i] {
+		case '\n':
+			breaks++
+		case '\r':
+			breaks++
+			if i+1 < len(input) && input[i+1] == '\n' {
+				i++
+			}
+		}
+	}
+	return breaks == 1 && value == "\n"
 }
 
 func (e *Engine) loc(m Marker) (Location, *Error) {

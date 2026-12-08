@@ -513,12 +513,20 @@ impl<'a> Engine<'a> {
             ),
             GEvent::DocumentEnd => Event::DocumentEnd,
             GEvent::Alias(id) => Event::Alias(id),
-            GEvent::Scalar(text, style, anchor, tag) => Event::Scalar(
-                text,
-                scalar_style(style),
-                anchor,
-                tag.as_deref().map(|t| classify(Some(t))),
-            ),
+            GEvent::Scalar(mut text, style, anchor, tag) => {
+                let style = scalar_style(style);
+                if matches!(style, ScalarStyle::Literal | ScalarStyle::Folded)
+                    && block_scalar_eof_line_feed(self.input, &span, &text)
+                {
+                    text.to_mut().pop();
+                }
+                Event::Scalar(
+                    text,
+                    style,
+                    anchor,
+                    tag.as_deref().map(|t| classify(Some(t))),
+                )
+            }
             GEvent::SequenceStart(style, anchor, tag) => Event::SequenceStart(
                 structure_style(style),
                 anchor,
@@ -678,6 +686,52 @@ fn tag_directive_fault(src: &[u8], pct: usize) -> Option<(SyntaxKind, usize)> {
         Some(&b) if !is_blank(b) && !is_breakz(b) => Some((SyntaxKind::ExpectedWhitespace, end)),
         _ => None,
     }
+}
+
+/// Whether the engine appended a line feed that is not in the source to a
+/// block scalar ending at end of input. It adds one when the scalar's last
+/// content line ends at end of input, and for a keep scalar with no content
+/// lines whose only line break is the header's, followed by blanks. YAML 1.2.2
+/// production [165] matches end of input without a line break, so spec §7.2
+/// adds none at end of input.
+fn block_scalar_eof_line_feed(input: &str, span: &granit_parser::Span, value: &str) -> bool {
+    let src = input.as_bytes();
+    if src.is_empty() || !value.ends_with('\n') {
+        return false;
+    }
+    let (Some(start), Some(end)) = (span.start.byte_offset(), span.end.byte_offset()) else {
+        return false;
+    };
+    if end != src.len() || matches!(src[src.len() - 1], b'\n' | b'\r') {
+        return false;
+    }
+    let line_start = src
+        .iter()
+        .rposition(|&b| b == b'\n' || b == b'\r')
+        .map_or(0, |i| i + 1);
+    if src[line_start..].iter().any(|&b| b != b' ' && b != b'\t') {
+        // The last line has content, so the scalar's last content line ends
+        // at end of input.
+        return true;
+    }
+    // A blanks-only last line: only the keep scalar with no content lines,
+    // whose only break is the header's, gets a line feed.
+    let mut breaks = 0usize;
+    let mut i = start;
+    while i < src.len() {
+        match src[i] {
+            b'\n' => breaks += 1,
+            b'\r' => {
+                breaks += 1;
+                if src.get(i + 1) == Some(&b'\n') {
+                    i += 1;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    breaks == 1 && value == "\n"
 }
 
 fn scalar_style(style: granit_parser::ScalarStyle) -> ScalarStyle {

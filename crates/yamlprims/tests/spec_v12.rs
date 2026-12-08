@@ -785,7 +785,8 @@ fn empty_block_chomping_values() {
                 ("  \n", 1),
                 ("\n\n", 2),
                 ("  \n \n", 2),
-                ("  ", 1),
+                // An unterminated spaces-only tail adds no break (§7.2).
+                ("  ", 0),
             ] {
                 for (tail, comment) in [("", ""), ("x: 1\n", ""), ("x: 1\n", " # c")] {
                     if !body.is_empty() && !body.ends_with('\n') && !tail.is_empty() {
