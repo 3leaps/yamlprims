@@ -654,7 +654,7 @@ func (c unmarshalCtx) unmarshalPlain() (any, *Error) {
 	case ValueKindInt:
 		v, ok := c.node.value.i.Int64()
 		if !ok {
-			err := toPlainLoss(c.node, c.lastKnown, "integer outside int64")
+			err := unmarshalPlainLoss(c.node, c.lastKnown, "integer outside int64")
 			return nil, c.attachOrigin(err)
 		}
 		return v, nil
@@ -687,7 +687,7 @@ func (c unmarshalCtx) unmarshalPlain() (any, *Error) {
 			entry := &entries[i]
 			keyCtx := c.child(&entry.Key)
 			if entry.Key.value.kind != ValueKindString {
-				err := toPlainLoss(&entry.Key, keyCtx.lastKnown, "non-string key")
+				err := unmarshalPlainLoss(&entry.Key, keyCtx.lastKnown, "non-string key")
 				return nil, prependPath(keyCtx.attachOrigin(err), PathKey(entry.Key.value))
 			}
 			if !utf8.ValidString(entry.Key.value.s) {
@@ -702,7 +702,7 @@ func (c unmarshalCtx) unmarshalPlain() (any, *Error) {
 		}
 		return out, nil
 	case ValueKindTagged:
-		err := toPlainLoss(c.node, c.lastKnown, "tagged value")
+		err := unmarshalPlainLoss(c.node, c.lastKnown, "tagged value")
 		return nil, c.attachOrigin(err)
 	default:
 		return nil, errInternal("unknown ValueKind")

@@ -1110,7 +1110,7 @@ func TestTypedConversionsAndToPlain(t *testing.T) {
 	if perr != nil || pv != int64(math.MaxInt64) {
 		t.Errorf("ToPlain(int64::MAX): got (%v, %v)", pv, perr)
 	}
-	if _, perr := ToPlain(seq[0]); perr == nil || perr.Kind != ErrorKindType {
-		t.Errorf("ToPlain(i128::MIN) expected ErrorKindType, got %+v", perr)
+	if _, perr := ToPlain(seq[0]); perr == nil || perr.Kind != ErrorKindIntegerOutOfRange {
+		t.Errorf("ToPlain(i128::MIN) expected ErrorKindIntegerOutOfRange (spec §11.3), got %+v", perr)
 	}
 }

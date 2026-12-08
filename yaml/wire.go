@@ -925,22 +925,35 @@ func EncodeError(e *Error, opts Options) (string, *Error) {
 	return string(o.buf), nil
 }
 
+// plainLossKind maps a plain projection loss to its spec §11.3 error kind
+// and detail: a tagged value is UnknownTag, a non-finite float
+// FloatOutOfRange, an integer out of range IntegerOutOfRange, and a
+// non-String key Type with expected "plain mapping string key" (§11.5).
+func plainLossKind(what string) (ErrorKind, ErrorDetail) {
+	switch what {
+	case "tagged value":
+		return ErrorKindUnknownTag, ErrorDetail{}
+	case "non-finite float":
+		return ErrorKindFloatOutOfRange, ErrorDetail{}
+	case "integer outside int64":
+		return ErrorKindIntegerOutOfRange, ErrorDetail{}
+	default:
+		return ErrorKindType, ErrorDetail{
+			Expected: "plain mapping string key",
+			Found:    what,
+			HasType:  true,
+		}
+	}
+}
+
 func plainLossError(n *Node, what string) *Error {
 	var loc *Location
 	if s, ok := n.Span(); ok {
 		l := s.Start
 		loc = &l
 	}
-	return newNotSourceError(
-		ErrorKindType,
-		ErrorDetail{
-			Expected: "plain JSON value",
-			Found:    what,
-			HasType:  true,
-		},
-		loc,
-		fmt.Sprintf("cannot write %s as plain JSON without loss", what),
-	)
+	kind, detail := plainLossKind(what)
+	return newNotSourceError(kind, detail, loc, fmt.Sprintf("cannot write %s as plain JSON without loss", what))
 }
 
 func formatPlainFloat(f float64) string {
@@ -1122,7 +1135,9 @@ func ToPlain(node Node, opts ...Options) (any, *Error) {
 	return toPlainNode(&node, nil)
 }
 
-func toPlainLoss(n *Node, lastKnown *Location, what string) *Error {
+// unmarshalPlainLoss is the typed-conversion error when unmarshaling into an
+// interface value; Unmarshal keeps its §8.1 Type errors.
+func unmarshalPlainLoss(n *Node, lastKnown *Location, what string) *Error {
 	site := SiteNotSource(lastKnown)
 	if s, ok := n.Span(); ok {
 		site = SiteSource(s.Start)
@@ -1133,6 +1148,20 @@ func toPlainLoss(n *Node, lastKnown *Location, what string) *Error {
 		what,
 		fmt.Sprintf("cannot convert %s to plain Go value without loss", what),
 	)
+}
+
+func toPlainLoss(n *Node, lastKnown *Location, what string) *Error {
+	site := SiteNotSource(lastKnown)
+	if s, ok := n.Span(); ok {
+		site = SiteSource(s.Start)
+	}
+	kind, detail := plainLossKind(what)
+	return &Error{
+		Kind:    kind,
+		Detail:  detail,
+		Site:    site,
+		Message: boundedString(fmt.Sprintf("cannot convert %s to plain Go value without loss", what), MaxMessageBytes),
+	}
 }
 
 func toPlainNode(n *Node, lastKnown *Location) (any, *Error) {

@@ -150,11 +150,11 @@ test("toPlain null-prototype objects and loss matrix errors", () => {
   assert.equal(plain.d, Infinity);
   assert.deepEqual(plain.e, [true, null, "hi"]);
 
-  // Integer outside ±(2^53-1) is rejected by toPlain with kind: "type", but encodePlain succeeds!
+  // Integer outside ±(2^53-1) is rejected by toPlain with integer_out_of_range (spec §11.3), but encodePlain succeeds!
   const bigIntDoc = load("9007199254740992\n");
   assert.throws(
     () => toPlain(bigIntDoc),
-    (e) => e instanceof YamlprimsError && e.kind === "type",
+    (e) => e instanceof YamlprimsError && e.kind === "integer_out_of_range",
   );
   assert.equal(encodePlain(bigIntDoc), "9007199254740992");
   assert.equal(loadPlain("9007199254740992\n"), "9007199254740992");
@@ -164,16 +164,19 @@ test("toPlain null-prototype objects and loss matrix errors", () => {
   for (const fn of [toPlain, encodePlain]) {
     assert.throws(
       () => fn(intKeyDoc),
-      (e) => e instanceof YamlprimsError && e.kind === "type",
+      (e) =>
+        e instanceof YamlprimsError &&
+        e.kind === "type" &&
+        e.detail.expected === "plain mapping string key",
     );
   }
 
-  // Tagged value is rejected by both toPlain and encodePlain.
+  // Tagged value is rejected by both toPlain and encodePlain as unknown_tag (spec §11.3).
   const tagDoc = load("!custom hello\n");
   for (const fn of [toPlain, encodePlain]) {
     assert.throws(
       () => fn(tagDoc),
-      (e) => e instanceof YamlprimsError && e.kind === "type",
+      (e) => e instanceof YamlprimsError && e.kind === "unknown_tag",
     );
   }
 
@@ -182,7 +185,7 @@ test("toPlain null-prototype objects and loss matrix errors", () => {
   assert.ok(Number.isNaN(toPlain(nanDoc)));
   assert.throws(
     () => encodePlain(nanDoc),
-    (e) => e instanceof YamlprimsError && e.kind === "type",
+    (e) => e instanceof YamlprimsError && e.kind === "float_out_of_range",
   );
 });
 
@@ -794,7 +797,7 @@ test("spec-v1.6 parse, parseAll, stringify, and stringifyAll host ergonomics", (
   // parse / parseAll enforce toPlain loss matrix (integer outside ±(2^53-1), non-string key, tagged)
   assert.throws(
     () => parse("9007199254740992\n"),
-    (e) => e instanceof YamlprimsError && e.kind === "type",
+    (e) => e instanceof YamlprimsError && e.kind === "integer_out_of_range",
   );
   assert.throws(
     () => parseAll("1: one\n"),
@@ -802,7 +805,7 @@ test("spec-v1.6 parse, parseAll, stringify, and stringifyAll host ergonomics", (
   );
   assert.throws(
     () => parse("!custom val\n"),
-    (e) => e instanceof YamlprimsError && e.kind === "type",
+    (e) => e instanceof YamlprimsError && e.kind === "unknown_tag",
   );
 
   // stringify and stringifyAll alias dump and dumpAll

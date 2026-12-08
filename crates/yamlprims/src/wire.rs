@@ -581,19 +581,23 @@ pub(crate) fn encode_plain(n: &Node, max: usize) -> Result<String, Error> {
     Ok(o.s)
 }
 
+/// A plain JSON loss (spec §11.3): a tagged value is `UnknownTag`, a
+/// non-finite float `FloatOutOfRange`, and a non-String key `Type` with
+/// `expected: "plain mapping string key"` (§11.5).
 fn loss(n: &Node, what: &str) -> Error {
     let loc = match n.span {
         NodeSpan::Source(s) => Some(s.start),
         NodeSpan::Synthetic => None,
     };
-    Error::not_source(
-        ErrorKind::Type {
-            expected: "plain JSON value".into(),
+    let kind = match what {
+        "tagged value" => ErrorKind::UnknownTag,
+        "non-finite float" => ErrorKind::FloatOutOfRange,
+        _ => ErrorKind::Type {
+            expected: "plain mapping string key".into(),
             found: what.into(),
         },
-        loc,
-        format!("cannot write {what} as plain JSON without loss"),
-    )
+    };
+    Error::not_source(kind, loc, format!("cannot write {what} as plain JSON without loss"))
 }
 
 enum PlainWriteFrame<'a> {

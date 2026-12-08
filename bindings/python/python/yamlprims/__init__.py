@@ -3229,10 +3229,18 @@ def _loss_error(node: Node, what: str) -> YamlprimsError:
         if node.span is not None
         else {"not_source": {"last_known": None}}
     )
+    # Spec §11.3: a tagged value is unknown_tag, a non-finite float
+    # float_out_of_range, and a non-String key type with
+    # expected "plain mapping string key" (§11.5).
+    message = f"cannot write {what} as plain JSON without loss"
+    if what == "tagged value":
+        return YamlprimsError(kind="unknown_tag", message=message, detail={}, site=site)
+    if what == "non-finite float":
+        return YamlprimsError(kind="float_out_of_range", message=message, detail={}, site=site)
     return YamlprimsError(
         kind="type",
-        message=f"cannot write {what} as plain JSON without loss",
-        detail={"expected": "plain JSON value", "found": what},
+        message=message,
+        detail={"expected": "plain mapping string key", "found": what},
         site=site,
     )
 

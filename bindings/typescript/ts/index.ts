@@ -3883,17 +3883,33 @@ function isDocument(val: Node | Document): val is Document {
   return "root" in val && !("kind" in val);
 }
 
-function lossError(node: Node, what: string, expected = "plain JSON value"): YamlprimsError {
+/**
+ * A plain projection loss (spec §11.3): a tagged value is `unknown_tag`, a
+ * non-finite float `float_out_of_range`, an integer outside the safe range
+ * `integer_out_of_range`, and a non-String key `type` with
+ * `expected: "plain mapping string key"` (§11.5).
+ */
+function lossError(node: Node, what: string): YamlprimsError {
   const site: ErrorSite =
     node.span !== null && node.span !== undefined
       ? { source: node.span.start }
       : { notSource: { lastKnown: null } };
-  return new YamlprimsError({
-    kind: "type",
-    detail: { expected, found: what },
-    site,
-    message: `cannot write ${what} as plain JSON without loss`,
-  });
+  const message = `cannot write ${what} as plain JSON without loss`;
+  switch (what) {
+    case "tagged value":
+      return new YamlprimsError({ kind: "unknown_tag", detail: {}, site, message });
+    case "non-finite float":
+      return new YamlprimsError({ kind: "float_out_of_range", detail: {}, site, message });
+    case "integer outside safe integer range":
+      return new YamlprimsError({ kind: "integer_out_of_range", detail: {}, site, message });
+    default:
+      return new YamlprimsError({
+        kind: "type",
+        detail: { expected: "plain mapping string key", found: what },
+        site,
+        message,
+      });
+  }
 }
 
 /**
