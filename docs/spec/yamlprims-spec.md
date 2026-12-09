@@ -470,7 +470,20 @@ resolution.
      `!!map`. Anything else, including custom-tagged mappings, is a
      `MergeSource` error, located at the start of the offending node (the
      directive's value, or the sequence item that is not a mapping) with the
-     directive key's span as its `merge_directive` related span.
+     directive key's span as its `merge_directive` related span. When the
+     offending node is reached through aliases, it keeps its definition span
+     (§7.2): `site` is the definition's start, and `related` holds one
+     `alias_use` span for each alias followed from the directive's value
+     (itself included) to that node, innermost first, followed by
+     `merge_directive`. `path` is the
+     path of the mapping that owns the directive (§7.1), wherever `site`
+     points. Examples, each with the path to `out`:
+     - `scalar: &a 7⏎out: {<<: *a}`: byte 11 (the `7`); `alias_use`
+       `[23, 25)`, then `merge_directive` `[19, 21)`.
+     - `scalar: &a 7⏎m: &m {x: 1}⏎out: {<<: [*m, *a]}`: byte 11;
+       `alias_use` `[41, 43)`, then `merge_directive` `[32, 34)`.
+     - `a: &a 7⏎s: &s [*a]⏎out: {<<: *s}`: byte 6; `alias_use` `[15, 17)`,
+       then `alias_use` `[29, 31)`, then `merge_directive` `[25, 27)`.
   3. Merges apply bottom-up: a source mapping's own merges are complete before
      it is merged elsewhere.
   4. Explicit keys win wherever they appear relative to the directive. Among
@@ -2341,11 +2354,16 @@ below. Use the `Node`/`Document` model or the wire format for lossless data.
 
 **Plain projection errors.** Every plain projection (in-memory `toPlain`,
 `to_plain`, `ToPlain`, `safe_load*`, `parse*`, and the JSON text writers)
-reports a loss at the offending node's `span.start`. A non-String mapping key
-is `Type { expected: "plain mapping string key", found: "non-string key" }`
-at the key's `span.start`. A Tagged mapping key is reported as a Tagged node
-(`UnknownTag`), which takes precedence over the non-String key check, as in
-§11.6 Rule 4.
+reports a loss on a source-spanned node as `Site::Source` at that node's
+`span.start`, with empty `related` and `path` `[]`. A node copied by an alias
+or a merge reports its definition's `span.start` and carries no `alias_use` or
+`merge_directive` related span. A loss on a synthetic node follows §7.1:
+`Site::NotSource { last_known }`, where `last_known` is the `span.start` of
+the nearest source-spanned ancestor, or `None` when there is none. A
+non-String mapping key is `Type { expected: "plain mapping string key", found:
+"non-string key" }`, sited as above for the key node. A Tagged mapping key is
+reported as a Tagged node (`UnknownTag`), which takes precedence over the
+non-String key check, as in §11.6 Rule 4.
 
 **Float text in plain JSON (`encode_plain`, `dump --plain`).** Signed zero is
 written `0.0` or `-0.0`. For a finite nonzero Float, plain JSON text MUST use
@@ -3117,9 +3135,9 @@ their pinned profiles remain unchanged.
 | E-1 | §7.1, §11.1 | State `path` for construction errors (loading, `load_ijson*` construction, lint collection) by the §10.3 rules, with the enclosing mapping for key, merge-directive and merge-source errors, and `[]` for phases 1 to 4 and the plain and I-JSON projection walks. Revision 1.8 stated a path only for typed conversion and lint diagnostics. |
 | E-2 | §5.4 | An alias-copy `max_depth` refusal carries an `anchor_definition` related span; the other alias-copy refusals carry none. |
 | E-3 | §4.3 | An integer literal under `!!float` that is not exactly representable as binary64 is `TagValueMismatch` at `tag_start`. |
-| E-4 | §5.3 | `MergeSource` is located at the offending node's start with the directive key's span as `merge_directive`; `Via::Merge` is on both the key and the value of a merged-in entry, with the directive key's span. |
+| E-4 | §5.3 | `MergeSource` is located at the offending node's start with the directive key's span as `merge_directive`; through aliases, at the definition's start with one `alias_use` per alias, innermost first, before `merge_directive`, and the owning mapping's `path`. `Via::Merge` is on both the key and the value of a merged-in entry, with the directive key's span. |
 | E-5 | §7.2 | A block mapping starts at the first token of its first entry, including the first key's tag or anchor; pin the span of an empty keep scalar followed only by spaces at end of input. |
-| E-6 | §11.3 | Plain projections locate losses at `span.start`, give a non-String key `found: "non-string key"`, and report a Tagged key as `UnknownTag` before the non-String key check (as §11.6 Rule 4). Revision 1.8 stated these only for the `PyO3` walk (§11.5) and did not order the checks. |
+| E-6 | §11.3 | Plain projections locate losses on source-spanned nodes at `span.start` with no alias or merge related spans, and on synthetic nodes by the §7.1 `last_known` rule; give a non-String key `found: "non-string key"`; and report a Tagged key as `UnknownTag` before the non-String key check (as §11.6 Rule 4). Revision 1.8 stated these only for the `PyO3` walk (§11.5) and did not order the checks. |
 | E-7 | §14 | Record engine-delegated syntax diagnostics as an open question. |
 
 Wire grammar version 1, `yamlprims-lint/1`, the 81-code `SyntaxKind` vocabulary
