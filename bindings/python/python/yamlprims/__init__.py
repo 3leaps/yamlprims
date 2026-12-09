@@ -3223,11 +3223,18 @@ def encode_error(
 # ---- Plain JSON & to_plain projection (spec-v1.4 §11.3) ------------------
 
 
-def _loss_error(node: Node, what: str) -> YamlprimsError:
+def _here(node: Node, above: Any) -> Any:
+    # The start of a source-spanned node, else the inherited ancestor start.
+    return node.span.start if node.span is not None else above
+
+
+def _loss_error(node: Node, above: Any, what: str) -> YamlprimsError:
+    # A source-spanned node is sited at its start; a synthetic node is
+    # not_source with the nearest source-spanned ancestor's start (§7.1, §11.3).
     site = (
         {"source": node.span.start}
         if node.span is not None
-        else {"not_source": {"last_known": None}}
+        else {"not_source": {"last_known": above}}
     )
     # Spec §11.3: a tagged value is unknown_tag, a non-finite float
     # float_out_of_range, and a non-String key type with
@@ -3260,14 +3267,14 @@ def to_plain(
     root = node_or_doc.root if isinstance(node_or_doc, Document) else node_or_doc
     nodes_remaining = opts.limits.max_nodes
     active_ids: set[int] = set()
-    work: list[Any] = [("eval", root, 0)]
+    work: list[Any] = [("eval", root, 0, None)]
     results: list[Any] = []
 
     while work:
         frame = work.pop()
         op = frame[0]
         if op == "seq_step":
-            _, seq_items, idx, next_depth, nid, seq_id, out_list = frame
+            _, seq_items, idx, next_depth, nid, seq_id, out_list, above = frame
             if idx > 0:
                 out_list.append(results.pop())
             if idx >= len(seq_items):
@@ -3275,12 +3282,12 @@ def to_plain(
                 active_ids.discard(nid)
                 results.append(out_list)
             else:
-                work.append(("seq_step", seq_items, idx + 1, next_depth, nid, seq_id, out_list))
-                work.append(("eval", seq_items[idx], next_depth))
+                work.append(("seq_step", seq_items, idx + 1, next_depth, nid, seq_id, out_list, above))
+                work.append(("eval", seq_items[idx], next_depth, above))
             continue
 
         if op == "map_step":
-            _, entries, idx, next_depth, nid, map_id, out_dict, pending_key = frame
+            _, entries, idx, next_depth, nid, map_id, out_dict, pending_key, above = frame
             if pending_key is not None:
                 out_dict[pending_key] = results.pop()
             if idx >= len(entries):
@@ -3293,7 +3300,7 @@ def to_plain(
                     active_ids.discard(map_id)
                     active_ids.discard(nid)
                     # A Tagged key fails as Tagged first (§11.3, as §11.6 Rule 4).
-                    raise _loss_error(k, "tagged value" if k.kind == "tagged" else "non-string key")
+                    raise _loss_error(k, above, "tagged value" if k.kind == "tagged" else "non-string key")
                 try:
                     k.value.encode("utf-8", errors="strict")
                 except UnicodeEncodeError:
@@ -3307,12 +3314,12 @@ def to_plain(
                     active_ids.discard(nid)
                     raise _not_source_error("duplicate_key", {}, "duplicate mapping key")
                 work.append(
-                    ("map_step", entries, idx + 1, next_depth, nid, map_id, out_dict, k.value)
+                    ("map_step", entries, idx + 1, next_depth, nid, map_id, out_dict, k.value, above)
                 )
-                work.append(("eval", v, next_depth))
+                work.append(("eval", v, next_depth, above))
             continue
 
-        _, n, depth = frame
+        _, n, depth, above = frame
         if nodes_remaining <= 0:
             raise _not_source_error(
                 "limit_exceeded",
@@ -3364,7 +3371,7 @@ def to_plain(
                 )
             active_ids.add(nid)
             active_ids.add(seq_id)
-            work.append(("seq_step", n.value, 0, depth + 1, nid, seq_id, []))
+            work.append(("seq_step", n.value, 0, depth + 1, nid, seq_id, [], _here(n, above)))
             continue
         if n.kind == "mapping":
             if depth + 1 > opts.limits.max_depth:
@@ -3383,10 +3390,10 @@ def to_plain(
                 )
             active_ids.add(nid)
             active_ids.add(map_id)
-            work.append(("map_step", m.entries, 0, depth + 1, nid, map_id, {}, None))
+            work.append(("map_step", m.entries, 0, depth + 1, nid, map_id, {}, None, _here(n, above)))
             continue
         if n.kind == "tagged":
-            raise _loss_error(n, "tagged value")
+            raise _loss_error(n, above, "tagged value")
         raise _not_source_error("internal", {}, f"unknown Node kind: {n.kind}")
 
     return results.pop()
@@ -3402,13 +3409,13 @@ def encode_plain(
     w = _BoundedWriter(opts.limits.max_output_bytes)
     nodes_remaining = opts.limits.max_nodes
     active_ids: set[int] = set()
-    stack: list[Any] = [("eval", root, 0)]
+    stack: list[Any] = [("eval", root, 0, None)]
 
     while stack:
         frame = stack.pop()
         op = frame[0]
         if op == "seq_step":
-            _, seq_items, idx, next_depth, nid, seq_id = frame
+            _, seq_items, idx, next_depth, nid, seq_id, above = frame
             if idx >= len(seq_items):
                 w.push_raw("]")
                 active_ids.discard(seq_id)
@@ -3416,12 +3423,12 @@ def encode_plain(
             else:
                 if idx > 0:
                     w.push_raw(",")
-                stack.append(("seq_step", seq_items, idx + 1, next_depth, nid, seq_id))
-                stack.append(("eval", seq_items[idx], next_depth))
+                stack.append(("seq_step", seq_items, idx + 1, next_depth, nid, seq_id, above))
+                stack.append(("eval", seq_items[idx], next_depth, above))
             continue
 
         if op == "map_step":
-            _, entries, idx, next_depth, nid, map_id = frame
+            _, entries, idx, next_depth, nid, map_id, above = frame
             if idx >= len(entries):
                 w.push_raw("}")
                 active_ids.discard(map_id)
@@ -3432,16 +3439,16 @@ def encode_plain(
                     active_ids.discard(map_id)
                     active_ids.discard(nid)
                     # A Tagged key fails as Tagged first (§11.3, as §11.6 Rule 4).
-                    raise _loss_error(k, "tagged value" if k.kind == "tagged" else "non-string key")
+                    raise _loss_error(k, above, "tagged value" if k.kind == "tagged" else "non-string key")
                 if idx > 0:
                     w.push_raw(",")
                 w.push_string(k.value)
                 w.push_raw(":")
-                stack.append(("map_step", entries, idx + 1, next_depth, nid, map_id))
-                stack.append(("eval", v, next_depth))
+                stack.append(("map_step", entries, idx + 1, next_depth, nid, map_id, above))
+                stack.append(("eval", v, next_depth, above))
             continue
 
-        _, n, depth = frame
+        _, n, depth, above = frame
         if nodes_remaining <= 0:
             raise _not_source_error(
                 "limit_exceeded",
@@ -3468,7 +3475,7 @@ def encode_plain(
         if n.kind == "float":
             fval = float(n.value)
             if not math.isfinite(fval):
-                raise _loss_error(n, "non-finite float")
+                raise _loss_error(n, above, "non-finite float")
             w.push_raw(_format_wire_float(fval))
             continue
         if n.kind == "string":
@@ -3491,7 +3498,7 @@ def encode_plain(
             active_ids.add(nid)
             active_ids.add(seq_id)
             w.push_raw("[")
-            stack.append(("seq_step", n.value, 0, depth + 1, nid, seq_id))
+            stack.append(("seq_step", n.value, 0, depth + 1, nid, seq_id, _here(n, above)))
             continue
         if n.kind == "mapping":
             if depth + 1 > opts.limits.max_depth:
@@ -3511,10 +3518,10 @@ def encode_plain(
             active_ids.add(nid)
             active_ids.add(map_id)
             w.push_raw("{")
-            stack.append(("map_step", m.entries, 0, depth + 1, nid, map_id))
+            stack.append(("map_step", m.entries, 0, depth + 1, nid, map_id, _here(n, above)))
             continue
         if n.kind == "tagged":
-            raise _loss_error(n, "tagged value")
+            raise _loss_error(n, above, "tagged value")
         raise _not_source_error("internal", {}, f"unknown Node kind: {n.kind}")
 
     return w.finish()

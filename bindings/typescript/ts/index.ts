@@ -3889,11 +3889,13 @@ function isDocument(val: Node | Document): val is Document {
  * `integer_out_of_range`, and a non-String key `type` with
  * `expected: "plain mapping string key"` (§11.5).
  */
-function lossError(node: Node, what: string): YamlprimsError {
+// A source-spanned node is sited at its start; a synthetic node is not_source
+// with the nearest source-spanned ancestor's start as last_known (§7.1, §11.3).
+function lossError(node: Node, above: Location | null, what: string): YamlprimsError {
   const site: ErrorSite =
     node.span !== null && node.span !== undefined
       ? { source: node.span.start }
-      : { notSource: { lastKnown: null } };
+      : { notSource: { lastKnown: above } };
   const message = `cannot write ${what} as plain JSON without loss`;
   switch (what) {
     case "tagged value":
@@ -3912,6 +3914,11 @@ function lossError(node: Node, what: string): YamlprimsError {
   }
 }
 
+// The start of `node` when it is source-spanned, else the inherited ancestor start.
+function hereOf(node: Node, above: Location | null): Location | null {
+  return node.span !== null && node.span !== undefined ? node.span.start : above;
+}
+
 /**
  * Lossy projection to plain JavaScript values (`spec-v1.4 §11.3`):
  * - `Int` within `±(2^53-1)` -> `number`; outside -> throws `YamlprimsError` (`kind: "type"`).
@@ -3927,8 +3934,16 @@ export function toPlain(nodeOrDoc: Node | Document, options?: OptionsInput): unk
   const active = new Set<object>();
 
   type ToPlainFrame =
-    | { op: "eval"; node: Node; depth: number }
-    | { op: "seqStep"; items: readonly Node[]; idx: number; nextDepth: number; owner: object; out: unknown[] }
+    | { op: "eval"; node: Node; depth: number; above: Location | null }
+    | {
+        op: "seqStep";
+        items: readonly Node[];
+        idx: number;
+        nextDepth: number;
+        owner: object;
+        out: unknown[];
+        above: Location | null;
+      }
     | {
         op: "mapStep";
         entries: ReadonlyArray<readonly [Node, Node]>;
@@ -3937,9 +3952,10 @@ export function toPlain(nodeOrDoc: Node | Document, options?: OptionsInput): unk
         owner: object;
         obj: Record<string, unknown>;
         pendingKey: string | null;
+        above: Location | null;
       };
 
-  const work: ToPlainFrame[] = [{ op: "eval", node: root, depth: 0 }];
+  const work: ToPlainFrame[] = [{ op: "eval", node: root, depth: 0, above: null }];
   const results: unknown[] = [];
 
   while (work.length > 0) {
@@ -3959,8 +3975,9 @@ export function toPlain(nodeOrDoc: Node | Document, options?: OptionsInput): unk
           nextDepth: frame.nextDepth,
           owner: frame.owner,
           out: frame.out,
+          above: frame.above,
         });
-        work.push({ op: "eval", node: frame.items[frame.idx]!, depth: frame.nextDepth });
+        work.push({ op: "eval", node: frame.items[frame.idx]!, depth: frame.nextDepth, above: frame.above });
       }
       continue;
     }
@@ -3977,7 +3994,7 @@ export function toPlain(nodeOrDoc: Node | Document, options?: OptionsInput): unk
         if (k.kind !== "string") {
           active.delete(frame.owner);
           // A Tagged key fails as Tagged first (§11.3, as §11.6 Rule 4).
-          throw lossError(k, k.kind === "tagged" ? "tagged value" : "non-string key");
+          throw lossError(k, frame.above, k.kind === "tagged" ? "tagged value" : "non-string key");
         }
         try {
           assertWellFormedUnicode(k.value, "mapping key");
@@ -3997,13 +4014,14 @@ export function toPlain(nodeOrDoc: Node | Document, options?: OptionsInput): unk
           owner: frame.owner,
           obj: frame.obj,
           pendingKey: k.value,
+          above: frame.above,
         });
-        work.push({ op: "eval", node: v, depth: frame.nextDepth });
+        work.push({ op: "eval", node: v, depth: frame.nextDepth, above: frame.above });
       }
       continue;
     }
 
-    const { node: n, depth } = frame;
+    const { node: n, depth, above } = frame;
     if (nodesRemaining <= 0) {
       throw notSourceError(
         "limit_exceeded",
@@ -4029,7 +4047,7 @@ export function toPlain(nodeOrDoc: Node | Document, options?: OptionsInput): unk
       case "int": {
         const maxSafe = BigInt(MAX_SAFE_METADATA_INT);
         if (n.value < -maxSafe || n.value > maxSafe) {
-          throw lossError(n, "integer outside safe integer range");
+          throw lossError(n, above, "integer outside safe integer range");
         }
         results.push(n.value === 0n ? 0 : Number(n.value));
         break;
@@ -4057,6 +4075,7 @@ export function toPlain(nodeOrDoc: Node | Document, options?: OptionsInput): unk
           nextDepth: depth + 1,
           owner: n,
           out: [],
+          above: hereOf(n, above),
         });
         break;
       }
@@ -4077,11 +4096,12 @@ export function toPlain(nodeOrDoc: Node | Document, options?: OptionsInput): unk
           owner: n,
           obj: Object.create(null) as Record<string, unknown>,
           pendingKey: null,
+          above: hereOf(n, above),
         });
         break;
       }
       case "tagged":
-        throw lossError(n, "tagged value");
+        throw lossError(n, above, "tagged value");
     }
   }
 
@@ -4140,11 +4160,18 @@ export function encodePlain(nodeOrDoc: Node | Document, options?: OptionsInput):
   const active = new Set<object>();
 
   type EncodePlainFrame =
-    | { op: "eval"; node: Node; depth: number }
-    | { op: "seqStep"; items: readonly Node[]; idx: number; nextDepth: number; owner: object }
-    | { op: "mapStep"; entries: ReadonlyArray<readonly [Node, Node]>; idx: number; nextDepth: number; owner: object };
+    | { op: "eval"; node: Node; depth: number; above: Location | null }
+    | { op: "seqStep"; items: readonly Node[]; idx: number; nextDepth: number; owner: object; above: Location | null }
+    | {
+        op: "mapStep";
+        entries: ReadonlyArray<readonly [Node, Node]>;
+        idx: number;
+        nextDepth: number;
+        owner: object;
+        above: Location | null;
+      };
 
-  const stack: EncodePlainFrame[] = [{ op: "eval", node: root, depth: 0 }];
+  const stack: EncodePlainFrame[] = [{ op: "eval", node: root, depth: 0, above: null }];
 
   while (stack.length > 0) {
     const frame = stack.pop()!;
@@ -4160,8 +4187,9 @@ export function encodePlain(nodeOrDoc: Node | Document, options?: OptionsInput):
           idx: frame.idx + 1,
           nextDepth: frame.nextDepth,
           owner: frame.owner,
+          above: frame.above,
         });
-        stack.push({ op: "eval", node: frame.items[frame.idx]!, depth: frame.nextDepth });
+        stack.push({ op: "eval", node: frame.items[frame.idx]!, depth: frame.nextDepth, above: frame.above });
       }
       continue;
     }
@@ -4175,7 +4203,7 @@ export function encodePlain(nodeOrDoc: Node | Document, options?: OptionsInput):
         if (k.kind !== "string") {
           active.delete(frame.owner);
           // A Tagged key fails as Tagged first (§11.3, as §11.6 Rule 4).
-          throw lossError(k, k.kind === "tagged" ? "tagged value" : "non-string key");
+          throw lossError(k, frame.above, k.kind === "tagged" ? "tagged value" : "non-string key");
         }
         if (frame.idx > 0) w.pushRaw(",");
         w.pushString(k.value);
@@ -4186,13 +4214,14 @@ export function encodePlain(nodeOrDoc: Node | Document, options?: OptionsInput):
           idx: frame.idx + 1,
           nextDepth: frame.nextDepth,
           owner: frame.owner,
+          above: frame.above,
         });
-        stack.push({ op: "eval", node: v, depth: frame.nextDepth });
+        stack.push({ op: "eval", node: v, depth: frame.nextDepth, above: frame.above });
       }
       continue;
     }
 
-    const { node: n, depth } = frame;
+    const { node: n, depth, above } = frame;
     if (nodesRemaining <= 0) {
       throw notSourceError(
         "limit_exceeded",
@@ -4220,7 +4249,7 @@ export function encodePlain(nodeOrDoc: Node | Document, options?: OptionsInput):
         break;
       case "float":
         if (!Number.isFinite(n.value)) {
-          throw lossError(n, "non-finite float");
+          throw lossError(n, above, "non-finite float");
         }
         w.pushRaw(formatPlainFloat(n.value));
         break;
@@ -4243,6 +4272,7 @@ export function encodePlain(nodeOrDoc: Node | Document, options?: OptionsInput):
           idx: 0,
           nextDepth: depth + 1,
           owner: n,
+          above: hereOf(n, above),
         });
         break;
       case "mapping":
@@ -4261,10 +4291,11 @@ export function encodePlain(nodeOrDoc: Node | Document, options?: OptionsInput):
           idx: 0,
           nextDepth: depth + 1,
           owner: n,
+          above: hereOf(n, above),
         });
         break;
       case "tagged":
-        throw lossError(n, "tagged value");
+        throw lossError(n, above, "tagged value");
     }
   }
 

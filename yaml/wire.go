@@ -946,14 +946,16 @@ func plainLossKind(what string) (ErrorKind, ErrorDetail) {
 	}
 }
 
-func plainLossError(n *Node, what string) *Error {
-	var loc *Location
-	if s, ok := n.Span(); ok {
-		l := s.Start
-		loc = &l
-	}
+// plainLossError sites a source-spanned node at its start and a synthetic node as
+// not_source with the nearest source-spanned ancestor's start as last_known
+// (§7.1, §11.3).
+func plainLossError(n *Node, lastKnown *Location, what string) *Error {
 	kind, detail := plainLossKind(what)
-	return newNotSourceError(kind, detail, loc, fmt.Sprintf("cannot write %s as plain JSON without loss", what))
+	err := newNotSourceError(kind, detail, lastKnown, fmt.Sprintf("cannot write %s as plain JSON without loss", what))
+	if s, ok := n.Span(); ok {
+		err.Site = SiteSource(s.Start)
+	}
+	return err
 }
 
 func formatPlainFloat(f float64) string {
@@ -992,12 +994,14 @@ func writePlainNode(o *outBuf, root *Node) *Error {
 		plainOpSeqStep
 		plainOpMapStep
 	)
+	// above is the start of the nearest source-spanned node at or above the frame.
 	type plainFrame struct {
 		op      uint8
 		node    *Node
 		seq     []Node
 		entries []MappingEntry
 		idx     int
+		above   *Location
 	}
 	stack := []plainFrame{{op: plainOpNode, node: root}}
 	for len(stack) > 0 {
@@ -1006,6 +1010,11 @@ func writePlainNode(o *outBuf, root *Node) *Error {
 		switch f.op {
 		case plainOpNode:
 			n := f.node
+			here := f.above
+			if s, ok := n.Span(); ok {
+				l := s.Start
+				here = &l
+			}
 			switch n.value.kind {
 			case ValueKindNull:
 				if err := o.push("null"); err != nil {
@@ -1027,7 +1036,7 @@ func writePlainNode(o *outBuf, root *Node) *Error {
 				}
 			case ValueKindFloat:
 				if math.IsNaN(n.value.f) || math.IsInf(n.value.f, 0) {
-					return plainLossError(n, "non-finite float")
+					return plainLossError(n, f.above, "non-finite float")
 				}
 				if err := o.push(formatPlainFloat(n.value.f)); err != nil {
 					return err
@@ -1040,7 +1049,7 @@ func writePlainNode(o *outBuf, root *Node) *Error {
 				if err := o.push("["); err != nil {
 					return err
 				}
-				stack = append(stack, plainFrame{op: plainOpSeqStep, seq: n.value.seq, idx: 0})
+				stack = append(stack, plainFrame{op: plainOpSeqStep, seq: n.value.seq, idx: 0, above: here})
 			case ValueKindMapping:
 				if err := o.push("{"); err != nil {
 					return err
@@ -1049,9 +1058,9 @@ func writePlainNode(o *outBuf, root *Node) *Error {
 				if n.value.m != nil {
 					entries = n.value.m.entries
 				}
-				stack = append(stack, plainFrame{op: plainOpMapStep, entries: entries, idx: 0})
+				stack = append(stack, plainFrame{op: plainOpMapStep, entries: entries, idx: 0, above: here})
 			case ValueKindTagged:
-				return plainLossError(n, "tagged value")
+				return plainLossError(n, f.above, "tagged value")
 			default:
 				return errInternal("unknown ValueKind")
 			}
@@ -1068,7 +1077,7 @@ func writePlainNode(o *outBuf, root *Node) *Error {
 				}
 				item := &f.seq[f.idx]
 				f.idx++
-				stack = append(stack, f, plainFrame{op: plainOpNode, node: item})
+				stack = append(stack, f, plainFrame{op: plainOpNode, node: item, above: f.above})
 			}
 		case plainOpMapStep:
 			if f.idx >= len(f.entries) {
@@ -1079,10 +1088,10 @@ func writePlainNode(o *outBuf, root *Node) *Error {
 				e := &f.entries[f.idx]
 				// A Tagged key fails as Tagged first (§11.3, as §11.6 Rule 4).
 				if e.Key.value.kind == ValueKindTagged {
-					return plainLossError(&e.Key, "tagged value")
+					return plainLossError(&e.Key, f.above, "tagged value")
 				}
 				if e.Key.value.kind != ValueKindString {
-					return plainLossError(&e.Key, "non-string key")
+					return plainLossError(&e.Key, f.above, "non-string key")
 				}
 				if f.idx > 0 {
 					if err := o.push(","); err != nil {
@@ -1096,7 +1105,7 @@ func writePlainNode(o *outBuf, root *Node) *Error {
 					return err
 				}
 				f.idx++
-				stack = append(stack, f, plainFrame{op: plainOpNode, node: &e.Value})
+				stack = append(stack, f, plainFrame{op: plainOpNode, node: &e.Value, above: f.above})
 			}
 		}
 	}
@@ -1111,9 +1120,6 @@ func EncodePlain(node Node, opts Options) (string, *Error) {
 	}
 	o := newOutBuf(opts.Limits.MaxOutputBytes)
 	if err := writePlainNode(&o, &node); err != nil {
-		if err.Site.Kind == SiteKindNotSource && err.Site.LastKnown != nil {
-			err.Site = SiteSource(*err.Site.LastKnown)
-		}
 		return "", err
 	}
 	return string(o.buf), nil

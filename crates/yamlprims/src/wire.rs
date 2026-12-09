@@ -583,11 +583,13 @@ pub(crate) fn encode_plain(n: &Node, max: usize) -> Result<String, Error> {
 
 /// A plain JSON loss (spec §11.3): a tagged value is `UnknownTag`, a
 /// non-finite float `FloatOutOfRange`, and a non-String key `Type` with
-/// `expected: "plain mapping string key"` (§11.5).
-fn loss(n: &Node, what: &str) -> Error {
-    let loc = match n.span {
-        NodeSpan::Source(s) => Some(s.start),
-        NodeSpan::Synthetic => None,
+/// `expected: "plain mapping string key"` (§11.5). A source-spanned node is
+/// `Site::Source` at its start; a synthetic node is `Site::NotSource` with the
+/// nearest source-spanned ancestor's start as `last_known` (§7.1).
+fn loss(n: &Node, last_known: Option<Location>, what: &str) -> Error {
+    let site = match n.span {
+        NodeSpan::Source(s) => Site::Source(s.start),
+        NodeSpan::Synthetic => Site::NotSource { last_known },
     };
     let kind = match what {
         "tagged value" => ErrorKind::UnknownTag,
@@ -597,22 +599,26 @@ fn loss(n: &Node, what: &str) -> Error {
             found: what.into(),
         },
     };
-    Error::not_source(
+    Error::new(
         kind,
-        loc,
+        site,
         format!("cannot write {what} as plain JSON without loss"),
     )
 }
 
+/// Each frame carries the start of the nearest source-spanned node at or above
+/// it, for `last_known` on synthetic-node losses.
 enum PlainWriteFrame<'a> {
-    Node(&'a Node),
+    Node(&'a Node, Option<Location>),
     Seq {
         items: &'a [Node],
         idx: usize,
+        last_known: Option<Location>,
     },
     Map {
         entries: &'a [(Node, Node)],
         idx: usize,
+        last_known: Option<Location>,
     },
 }
 
@@ -660,35 +666,52 @@ pub(crate) fn format_plain_float(f: f64) -> String {
     out
 }
 
+/// The start of `n` when it is source-spanned, else the inherited ancestor start.
+fn here(n: &Node, above: Option<Location>) -> Option<Location> {
+    match n.span {
+        NodeSpan::Source(s) => Some(s.start),
+        NodeSpan::Synthetic => above,
+    }
+}
+
 fn plain<'a>(o: &mut Out, root: &'a Node) -> Result<(), Error> {
-    let mut stack = vec![PlainWriteFrame::Node(root)];
+    let mut stack = vec![PlainWriteFrame::Node(root, None)];
     while let Some(frame) = stack.pop() {
         match frame {
-            PlainWriteFrame::Node(n) => match &n.value {
+            PlainWriteFrame::Node(n, above) => match &n.value {
                 Value::Null => o.push("null")?,
                 Value::Bool(b) => o.push(if *b { "true" } else { "false" })?,
                 Value::Int(i) => o.push(&i.to_string())?,
                 Value::Float(f) => {
                     if !f.is_finite() {
-                        return Err(loss(n, "non-finite float"));
+                        return Err(loss(n, above, "non-finite float"));
                     }
                     o.push(&format_plain_float(*f))?;
                 }
                 Value::String(s) => o.string(s)?,
                 Value::Sequence(items) => {
                     o.push("[")?;
-                    stack.push(PlainWriteFrame::Seq { items, idx: 0 });
+                    stack.push(PlainWriteFrame::Seq {
+                        items,
+                        idx: 0,
+                        last_known: here(n, above),
+                    });
                 }
                 Value::Mapping(m) => {
                     o.push("{")?;
                     stack.push(PlainWriteFrame::Map {
                         entries: &m.entries,
                         idx: 0,
+                        last_known: here(n, above),
                     });
                 }
-                Value::Tagged(_) => return Err(loss(n, "tagged value")),
+                Value::Tagged(_) => return Err(loss(n, above, "tagged value")),
             },
-            PlainWriteFrame::Seq { items, idx } => {
+            PlainWriteFrame::Seq {
+                items,
+                idx,
+                last_known,
+            } => {
                 if idx >= items.len() {
                     o.push("]")?;
                 } else {
@@ -698,21 +721,26 @@ fn plain<'a>(o: &mut Out, root: &'a Node) -> Result<(), Error> {
                     stack.push(PlainWriteFrame::Seq {
                         items,
                         idx: idx + 1,
+                        last_known,
                     });
-                    stack.push(PlainWriteFrame::Node(&items[idx]));
+                    stack.push(PlainWriteFrame::Node(&items[idx], last_known));
                 }
             }
-            PlainWriteFrame::Map { entries, idx } => {
+            PlainWriteFrame::Map {
+                entries,
+                idx,
+                last_known,
+            } => {
                 if idx >= entries.len() {
                     o.push("}")?;
                 } else {
                     let (k, v) = &entries[idx];
                     // A Tagged key fails as Tagged first (§11.3, as §11.6 Rule 4).
                     if matches!(k.value, Value::Tagged(_)) {
-                        return Err(loss(k, "tagged value"));
+                        return Err(loss(k, last_known, "tagged value"));
                     }
                     let Value::String(ks) = &k.value else {
-                        return Err(loss(k, "non-string key"));
+                        return Err(loss(k, last_known, "non-string key"));
                     };
                     if idx > 0 {
                         o.push(",")?;
@@ -722,8 +750,9 @@ fn plain<'a>(o: &mut Out, root: &'a Node) -> Result<(), Error> {
                     stack.push(PlainWriteFrame::Map {
                         entries,
                         idx: idx + 1,
+                        last_known,
                     });
-                    stack.push(PlainWriteFrame::Node(v));
+                    stack.push(PlainWriteFrame::Node(v, last_known));
                 }
             }
         }

@@ -180,6 +180,28 @@ test("toPlain null-prototype objects and loss matrix errors", () => {
     );
   }
 
+  // A loss on a synthetic node under a source-spanned parent is notSource with the
+  // parent's start as lastKnown (spec §7.1, §11.3).
+  {
+    const srcSeq = load("[1]\n").root;
+    const synthTag = { ...load("!x 1\n").root, span: null, tagStart: null };
+    const mixed = { ...srcSeq, items: [synthTag] };
+    for (const fn of [toPlain, encodePlain]) {
+      assert.throws(
+        () => fn(mixed),
+        (e) =>
+          e instanceof YamlprimsError &&
+          e.kind === "unknown_tag" &&
+          e.site.notSource !== undefined &&
+          e.site.notSource.lastKnown === srcSeq.span.start,
+      );
+      assert.throws(
+        () => fn(synthTag),
+        (e) => e instanceof YamlprimsError && e.site.notSource !== undefined && e.site.notSource.lastKnown === null,
+      );
+    }
+  }
+
   // Non-finite float is allowed in toPlain (in-memory JS number), but rejected in encodePlain.
   const nanDoc = load(".nan\n");
   assert.ok(Number.isNaN(toPlain(nanDoc)));

@@ -37,6 +37,7 @@ and package releases adhere to [Semantic Versioning](https://semver.org/spec/v2.
 
 - A U+FEFF at the start of a line other than the initial byte order mark now counts as a column, as `spec-v1.8 §7.2` states (only the stripped initial BOM on line 1 is not a column), in all four bindings. Columns after a document-prefix BOM on a later line, or after a second BOM on line 1, are one greater per such BOM than before. Byte offsets and lines are unchanged.
 - A literal or folded block scalar that ends at end of input without a final line break no longer gains a line feed that is not in the source, in all four bindings. `k: |\n  x` now loads as `"x"` (was `"x\n"`), for clip and keep chomping alike, and a keep scalar whose only line break is the header's, followed by spaces (`k: |+\n   `), loads as `""` (was `"\n"`). Strip chomping and scalars followed by a line break are unchanged (YAML 1.2.2 production [165]; `spec-v1.8 §7.2`).
+- A plain projection loss on a hand-built node inside a loaded tree now reports `not_source` with the start of the nearest source-spanned ancestor as `last_known`, as `spec-v1.9 §11.3` and `§7.1` state, in Go `EncodePlain` and the Python and TypeScript plain projections (`to_plain`, `encode_plain`, `toPlain`, `encodePlain`). They reported no `last_known`. Go `ToPlain` already did; the Rust API cannot build such a tree. Losses on loaded nodes are unchanged.
 
 ### Security
 

@@ -220,6 +220,22 @@ class TestApi(unittest.TestCase):
             encode_plain(doc_tag)
         self.assertEqual(cm4.exception.kind, "unknown_tag")
 
+        # A loss on a synthetic node under a source-spanned parent is not_source
+        # with the parent's start as last_known (spec §7.1, §11.3).
+        import dataclasses
+
+        src_seq = load("[1]\n").root
+        synth_tag = dataclasses.replace(load("!x 1\n").root, span=None, tag_start=None)
+        mixed = dataclasses.replace(src_seq, value=[synth_tag])
+        for fn in (to_plain, encode_plain):
+            with self.assertRaises(YamlprimsError) as cm_mixed:
+                fn(mixed)
+            self.assertEqual(cm_mixed.exception.kind, "unknown_tag")
+            self.assertEqual(cm_mixed.exception.site, {"not_source": {"last_known": src_seq.span.start}})
+        with self.assertRaises(YamlprimsError) as cm_synth:
+            encode_plain(synth_tag)
+        self.assertEqual(cm_synth.exception.site, {"not_source": {"last_known": None}})
+
         # Non-finite float allowed in to_plain (Python float supports nan/inf), rejected in encode_plain
         doc_nan = load("a: .nan\n")
         plain_obj = to_plain(doc_nan)

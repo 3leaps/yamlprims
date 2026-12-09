@@ -249,13 +249,5 @@ pub fn encode_error(err: &Error, opts: &Options) -> Result<String, Error> {
 /// Plain JSON text, failing instead of losing information.
 pub fn encode_plain(node: &Node, opts: &Options) -> Result<String, Error> {
     opts.validate()?;
-    wire::encode_plain(node, opts.limits.max_output_bytes).map_err(|mut e| {
-        if let Site::NotSource {
-            last_known: Some(l),
-        } = e.site
-        {
-            e.site = Site::Source(l);
-        }
-        e
-    })
+    wire::encode_plain(node, opts.limits.max_output_bytes)
 }
