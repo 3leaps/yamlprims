@@ -93,6 +93,7 @@ vector_file = root / "conformance" / "vectors" / "cases.jsonl"
 for line in vector_file.read_text(encoding="utf-8").split("\n"):
     if line.strip():
         records.append(json.loads(line))
+case_file_count = len(records)
 decode_file = root / "conformance" / "vectors" / "wire-decode-cases.jsonl"
 for line in decode_file.read_text(encoding="utf-8").split("\n"):
     if line.strip():
@@ -256,10 +257,85 @@ for r, g in zip(rust_lines, go_lines):
     if r.get("lint", "") != g.get("lint", ""):
         mismatches.append(f"{rid} [lint]:\n  rust: {r.get('lint', '')}\n  go:   {g.get('lint', '')}")
 
+# Expected results (conformance/vectors/cases-expected.jsonl) were written from
+# the specification alone. Every YAML-source vector has one record. Each column
+# is an expected result; or null with its reason in "excluded" when the
+# specification does not determine it; or null without a reason when the
+# operation does not run (emit after a failed load, plain without check_plain),
+# in which case the driver must produce no output. Rust output is graded here;
+# Go is byte-identical to it by the checks above.
+expected_file = root / "conformance" / "vectors" / "cases-expected.jsonl"
+expected = {}
+for n, line in enumerate(expected_file.read_text(encoding="utf-8").split("\n"), 1):
+    if not line.strip():
+        continue
+    e = json.loads(line)
+    if e["id"] in expected:
+        sys.exit(f"crosscheck error: {expected_file}:{n}: duplicate id {e['id']}")
+    expected[e["id"]] = e
+source_ids = [rec["id"] for rec in records[:case_file_count] if "input" in rec or "input_hex" in rec]
+if sorted(source_ids) != sorted(expected):
+    missing = sorted(set(source_ids) - set(expected))
+    extra = sorted(set(expected) - set(source_ids))
+    sys.exit(f"crosscheck error: expected results do not match the YAML-source vectors: missing {missing[:5]}, unknown {extra[:5]}")
+EXPECTED_COLUMNS = {"load": "wire", "plain": "plain", "emit": "emit", "ijson": "ijson", "lint": "lint"}
+
+
+def without_lint_messages(doc):
+    for d in doc.get("diagnostics", []):
+        d.pop("message", None)
+    return doc
+
+
+def expected_failure(col, want, got_text):
+    """Why one output column differs from its expected result, or None."""
+    if "error" in want:
+        try:
+            got = json.loads(got_text)
+        except json.JSONDecodeError:
+            got = None
+        if not (isinstance(got, dict) and isinstance(got.get("error"), dict)):
+            return f"expected {want['error']['kind']} error, got {got_text!r:.200}"
+        diffs = [k for k in ("kind", "detail", "site", "path", "related") if got["error"].get(k) != want["error"].get(k)]
+        return f"error {','.join(diffs)} differ: got {json.dumps(got['error'])[:300]}" if diffs else None
+    if col == "lint":
+        try:
+            same = without_lint_messages(json.loads(got_text)) == json.loads(want["ok"])
+        except json.JSONDecodeError:
+            same = False
+    else:
+        same = got_text == want["ok"]
+    return None if same else f"output differs: got {got_text!r:.300}"
+
+
+graded = 0
+by_rust = {r["id"]: r for r in rust_lines}
+for rid in source_ids:
+    e = expected[rid]
+    excluded = e.get("excluded") or {}
+    for col in excluded:
+        if col not in EXPECTED_COLUMNS or e.get(col) is not None:
+            mismatches.append(f"{rid} [expected-{col}]: excluded column must be a known column set to null")
+    for col, key in EXPECTED_COLUMNS.items():
+        if col not in e:
+            mismatches.append(f"{rid} [expected-{col}]: no expected result or exclusion")
+            continue
+        want = e[col]
+        got_text = by_rust[rid].get(key, "")
+        if want is None:
+            if col not in excluded and got_text != "":
+                mismatches.append(f"{rid} [expected-{col}]: not expected to run, got {got_text!r:.200}")
+            continue
+        graded += 1
+        f = expected_failure(col, want, got_text)
+        if f:
+            mismatches.append(f"{rid} [expected-{col}]: {f}")
+
 if mismatches:
     for m in mismatches[:20]:
         print("FAIL:", m, file=sys.stderr)
     sys.exit(f"crosscheck FAILED: {len(mismatches)} mismatches out of {len(records)} checks")
 
 print(f"crosscheck PASS: {vector_count} local vectors + {corpus_count} structcorpus expectations ({len(records)} total) byte-identical across wire, DecodeWire round-trip, malformed-wire DecodeWire, plain JSON, emit_all, encode_ijson, and encode_lint")
+print(f"crosscheck PASS: {graded} expected-result columns for {len(source_ids)} YAML-source vectors match")
 PY

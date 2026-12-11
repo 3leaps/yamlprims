@@ -96,4 +96,9 @@ is either `{"ok": text}` with the exact expected bytes, or `{"error": {...}}`
 with the expected `kind`, `detail`, `site`, `path` and `related` (`message` is
 not compared). The columns are `load` (the wire envelope), `plain`, `emit`,
 `ijson` and `lint`. `excluded` maps any column the specification does not
-determine to the reason.
+determine to the reason; that column is `null`. A `null` column without a
+reason is one whose operation does not run for the case (`emit` after a failed
+load, `plain` when `check_plain` is false). `make crosscheck` grades the Rust
+output against every expected column and requires a record for every
+YAML-source case; the Go, TypeScript and Python outputs must match Rust byte
+for byte.
