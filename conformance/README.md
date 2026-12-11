@@ -85,3 +85,15 @@ The corpus driver is a core example and uses development dependencies only.
 Allocation instrumentation lives in integration tests; it is not part of the
 production library. Generators are retained as review tools and are not invoked
 by CI or tests to bless expected output.
+
+`vectors/cases-expected.jsonl` holds the expected results for the YAML-source
+cases in `vectors/cases.jsonl`, one record per case `id`. They were written
+from the specification text and the case inputs alone, independently of every
+implementation. They are never generated from implementation output or changed
+to make an implementation pass; a change needs a citation of the specification.
+Each record lists the sections it relies on in `clauses`. Each output column
+is either `{"ok": text}` with the exact expected bytes, or `{"error": {...}}`
+with the expected `kind`, `detail`, `site`, `path` and `related` (`message` is
+not compared). The columns are `load` (the wire envelope), `plain`, `emit`,
+`ijson` and `lint`. `excluded` maps any column the specification does not
+determine to the reason.
