@@ -203,6 +203,32 @@ fn keep_chomping_at_eof() {
     }
 }
 
+/// YAML 1.2.2 [171], [173]: a last line of spaces or tabs longer than the content
+/// indentation is a content line, and at end of input it ends without a line feed.
+/// One no longer than the indentation is an empty line and adds nothing.
+#[test]
+fn blank_content_last_line_at_eof() {
+    for (input, want) in [
+        ("a: |\n  x\n   ", "x\n "),
+        ("a: |+\n  x\n   ", "x\n "),
+        ("a: >\n  x\n   ", "x\n "),
+        ("a: |\n  x\n  \t", "x\n\t"),
+        ("a: |1\n  ", " "),
+        ("k: |2+\n\n   ", "\n "),
+        ("a: |1\n   x\n  ", "  x\n "),
+        ("a: |\n\n\n  x\n   ", "\n\nx\n "),
+        ("a: |  # c\n  x\n   ", "x\n "),
+        ("a: |\r\n  x\r\n   ", "x\n "),
+        ("a: |\n  x\n  ", "x\n"),
+        ("a: |+\n  x\n  ", "x\n"),
+        ("a: |-\n  x\n   ", "x\n "),
+    ] {
+        let d = load(input).unwrap();
+        let (v, _) = entry(d.root(), 0, false);
+        assert_eq!(v.value().as_str(), Some(want), "{input:?}");
+    }
+}
+
 /// §1, §7.2: the UTF-8 input surface. Invalid UTF-8 at the first invalid original byte;
 /// valid UTF-8 containing raw NULs reaches YAML syntax validation.
 #[test]

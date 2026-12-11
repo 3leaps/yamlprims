@@ -1260,8 +1260,8 @@ func blockScalarEOFLineFeed(input string, raw rawSpan, value string) bool {
 			return true
 		}
 	}
-	// A blanks-only last line: only the keep scalar with no content lines,
-	// whose only break is the header's, gets a line feed.
+	// A blanks-only last line. The keep scalar with no content lines, whose
+	// only break is the header's, gets a line feed.
 	breaks := 0
 	for i := raw.start.byteOffset; i < len(input); i++ {
 		switch input[i] {
@@ -1274,7 +1274,31 @@ func blockScalarEOFLineFeed(input string, raw rawSpan, value string) bool {
 			}
 		}
 	}
-	return breaks == 1 && value == "\n"
+	if breaks == 1 && value == "\n" {
+		return true
+	}
+	// Otherwise the last line is a content line, and gets a line feed, when it
+	// is longer than the content indentation n (YAML 1.2.2 [171]). The scalar's
+	// span starts on its first content line, which the value holds after one
+	// line feed per leading empty line; n is that line's leading spaces minus
+	// the value's leading spaces there.
+	rest := strings.TrimLeft(value, "\n")
+	if rest == "" {
+		return false
+	}
+	first := strings.LastIndexAny(input[:raw.start.byteOffset], "\r\n") + 1
+	lead := func(s string) int {
+		i := 0
+		for i < len(s) && s[i] == ' ' {
+			i++
+		}
+		return i
+	}
+	n := lead(input[first:]) - lead(rest)
+	if n < 0 {
+		return false
+	}
+	return len(input)-lineStart > n
 }
 
 func (e *Engine) loc(m Marker) (Location, *Error) {

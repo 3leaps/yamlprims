@@ -793,8 +793,8 @@ fn block_scalar_eof_line_feed(input: &str, span: &granit_parser::Span, value: &s
         // at end of input.
         return true;
     }
-    // A blanks-only last line: only the keep scalar with no content lines,
-    // whose only break is the header's, gets a line feed.
+    // A blanks-only last line. The keep scalar with no content lines, whose
+    // only break is the header's, gets a line feed.
     let mut breaks = 0usize;
     let mut i = start;
     while i < src.len() {
@@ -810,7 +810,27 @@ fn block_scalar_eof_line_feed(input: &str, span: &granit_parser::Span, value: &s
         }
         i += 1;
     }
-    breaks == 1 && value == "\n"
+    if breaks == 1 && value == "\n" {
+        return true;
+    }
+    // Otherwise the last line is a content line, and gets a line feed, when it
+    // is longer than the content indentation n (YAML 1.2.2 [171]). The scalar's
+    // span starts on its first content line, which the value holds after one
+    // line feed per leading empty line; n is that line's leading spaces minus
+    // the value's leading spaces there.
+    let rest = value.trim_start_matches('\n').as_bytes();
+    if rest.is_empty() {
+        return false;
+    }
+    let first = src[..start]
+        .iter()
+        .rposition(|&b| b == b'\n' || b == b'\r')
+        .map_or(0, |i| i + 1);
+    let lead = |s: &[u8]| s.iter().take_while(|&&b| b == b' ').count();
+    let Some(n) = lead(&src[first..]).checked_sub(lead(rest)) else {
+        return false;
+    };
+    src.len() - line_start > n
 }
 
 fn scalar_style(style: granit_parser::ScalarStyle) -> ScalarStyle {
