@@ -46,3 +46,23 @@ func TestPlainLossSyntheticUnderSourceParent(t *testing.T) {
 	_, perr = ToPlain(synth)
 	check("ToPlain synthetic", perr, nil)
 }
+
+// Unmarshal into *any: a value outside int64 is IntegerOutOfRange, as ToPlain
+// and the integer targets report it, and a Tagged key fails as a tagged value
+// before the key-kind check (spec §11.3).
+func TestUnmarshalAnyLossKinds(t *testing.T) {
+	var v any
+	err := Unmarshal([]byte("a: 99999999999999999999\n"), &v)
+	if err == nil || err.Kind != ErrorKindIntegerOutOfRange {
+		t.Fatalf("integer outside int64: got %+v, want IntegerOutOfRange", err)
+	}
+	opts := DefaultOptions()
+	opts.UnknownTags = UnknownTagsPreserve
+	err = UnmarshalWith([]byte("!t k: 1\n"), &v, opts)
+	if err == nil || err.Kind != ErrorKindType || err.Detail.Found != "tagged value" {
+		t.Fatalf("tagged key: got %+v, want Type found tagged value", err)
+	}
+	if err.Site.Kind != SiteKindSource || err.Site.Source.ByteOffset != 3 {
+		t.Fatalf("tagged key site: got %+v, want byte 3", err.Site)
+	}
+}

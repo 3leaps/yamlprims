@@ -654,7 +654,9 @@ func (c unmarshalCtx) unmarshalPlain() (any, *Error) {
 	case ValueKindInt:
 		v, ok := c.node.value.i.Int64()
 		if !ok {
-			err := unmarshalPlainLoss(c.node, c.lastKnown, "integer outside int64")
+			// *any delegates to ToPlain, and integer targets report a value
+			// outside their width as IntegerOutOfRange (spec §11.3).
+			err := toPlainLoss(c.node, c.lastKnown, "integer outside int64")
 			return nil, c.attachOrigin(err)
 		}
 		return v, nil
@@ -686,6 +688,12 @@ func (c unmarshalCtx) unmarshalPlain() (any, *Error) {
 		for i := range entries {
 			entry := &entries[i]
 			keyCtx := c.child(&entry.Key)
+			// A Tagged key fails under the untagged-only target rule before
+			// the key-kind check (spec §11.3).
+			if entry.Key.value.kind == ValueKindTagged {
+				err := unmarshalPlainLoss(&entry.Key, keyCtx.lastKnown, "tagged value")
+				return nil, prependPath(keyCtx.attachOrigin(err), PathKey(entry.Key.value))
+			}
 			if entry.Key.value.kind != ValueKindString {
 				err := unmarshalPlainLoss(&entry.Key, keyCtx.lastKnown, "non-string key")
 				return nil, prependPath(keyCtx.attachOrigin(err), PathKey(entry.Key.value))

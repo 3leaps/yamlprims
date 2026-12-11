@@ -1145,8 +1145,8 @@ func ToPlain(node Node, opts ...Options) (any, *Error) {
 	return toPlainNode(&node, nil)
 }
 
-// unmarshalPlainLoss is the typed-conversion error when unmarshaling into an
-// interface value; Unmarshal keeps its §8.1 Type errors.
+// unmarshalPlainLoss is the Type error for a tagged node or non-String key when
+// unmarshaling into an interface value (spec §11.3 untagged-only target rule).
 func unmarshalPlainLoss(n *Node, lastKnown *Location, what string) *Error {
 	site := SiteNotSource(lastKnown)
 	if s, ok := n.Span(); ok {
