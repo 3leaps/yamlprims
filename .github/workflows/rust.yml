@@ -82,6 +82,11 @@ jobs:
         uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772  # reviewed 2026-08-04 commit
         with:
           toolchain: "1.88.0"
+      - name: Install Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16  # v6.5.0
+        with:
+          go-version: "1.27.5"
+          cache: false
       - name: Test Rust core
         run: |
           cargo test --locked --workspace -- --test-threads=1
@@ -119,6 +124,11 @@ jobs:
         uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772  # reviewed 2026-08-04 commit
         with:
           toolchain: "1.88.0"
+      - name: Install Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16  # v6.5.0
+        with:
+          go-version: "1.27.5"
+          cache: false
       - name: Test Rust core
         run: |
           cargo test --locked --workspace -- --test-threads=1
