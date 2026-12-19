@@ -151,6 +151,30 @@ class YamlTestSuiteGradingTest(unittest.TestCase):
         _, errors = yts.grade_suite(cases, engines, pin2)
         self.assertTrue(any("suite count mismatch for total" in e for e in errors), errors)
 
+    def test_run_driver_uses_as_key_merge_policy(self):
+        captured = {}
+
+        class _FakeProc:
+            returncode = 0
+            stderr = ""
+
+            def __init__(self, payload):
+                captured["payload"] = payload
+                rows = [json.loads(line) for line in payload.splitlines() if line.strip()]
+                self.stdout = "\n".join(
+                    json.dumps({"id": r["id"], "wire": _ok_doc({"kind": "null"})}) for r in rows
+                ) + "\n"
+
+        orig_run = yts.subprocess.run
+        try:
+            yts.subprocess.run = lambda cmd, input, text, capture_output: _FakeProc(input)
+            yts.run_driver(["fake-driver"], {"MERGE1": {"in.yaml": b"<<: 1\n"}})
+        finally:
+            yts.subprocess.run = orig_run
+
+        rec = json.loads(captured["payload"].strip())
+        self.assertEqual(rec["merge"], "as-key")
+
 
 if __name__ == "__main__":
     unittest.main()

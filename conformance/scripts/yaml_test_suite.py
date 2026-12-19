@@ -165,7 +165,7 @@ def run_driver(driver_cmd: list[str], cases: dict[str, dict[str, bytes]]) -> dic
             "id": cid,
             "input_hex": files["in.yaml"].hex(),
             "single": False,
-            "merge": "as_key",
+            "merge": "as-key",
             "unknown_tags": "preserve",
             "check_plain": False,
         }
