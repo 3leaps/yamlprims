@@ -226,12 +226,13 @@ func TestSpecV17BomAndCommentPrologues(t *testing.T) {
 	const bang = "expected_tag_directive_bang"
 	const unexpected = "unexpected_character"
 	cases := []tagIdentityCase{
-		// "a\n" + "...\n" = 6 bytes, a 3-byte BOM: '%' at byte 9 (column 1),
-		// prefix after "%TAG !e!" at byte 17.
-		{"bom gap", "a\n...\n\ufeff%TAG !e!tag:x:\n--- x\n", false, 0, gap, 17, 3, 9},
-		{"bom underscore, used", "a\n...\n\ufeff%TAG !a_b! tag:x:\n--- !a_b!v x\n", false, 0, bang, 9, 3, 1},
-		{"bom underscore, unused", "a\n...\n\ufeff%TAG !a_b! tag:x:\n--- x\n", false, 0, bang, 9, 3, 1},
-		{"double bom gap", "a\n...\n\ufeff\ufeff%TAG !e!x:\n--- x\n", false, 0, gap, 20, 3, 9},
+		// "a\n" + "...\n" = 6 bytes, a 3-byte BOM: '%' at byte 9, prefix after
+		// "%TAG !e!" at byte 17. Off line 1 a U+FEFF is a column (spec §7.2),
+		// so '%' is column 2.
+		{"bom gap", "a\n...\n\ufeff%TAG !e!tag:x:\n--- x\n", false, 0, gap, 17, 3, 10},
+		{"bom underscore, used", "a\n...\n\ufeff%TAG !a_b! tag:x:\n--- !a_b!v x\n", false, 0, bang, 9, 3, 2},
+		{"bom underscore, unused", "a\n...\n\ufeff%TAG !a_b! tag:x:\n--- x\n", false, 0, bang, 9, 3, 2},
+		{"double bom gap", "a\n...\n\ufeff\ufeff%TAG !e!x:\n--- x\n", false, 0, gap, 20, 3, 11},
 		// pinned
 		{"malformed comment wins over gap", "%TAG !e!x: #\x01\n--- x\n", false, 0, unexpected, 12, 1, 13},
 		// pinned

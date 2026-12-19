@@ -208,3 +208,48 @@ mode: 755
 timeout: '1:30'
 retries: '1_000'
 ```
+
+---
+
+## 4. What you lose
+
+`yamlprims` intentionally narrows the YAML surface to a memory-safe, bounded
+YAML 1.2.2 Core Schema data layer. Callers moving from `libyaml`, `PyYAML`,
+`serde_yaml`, `gopkg.in/yaml.v3`, or `js-yaml` give up the following behaviors
+and features:
+
+- **YAML 1.1 implicit typing and legacy quirks:** unquoted `yes`/`no`/`on`/`off`/`y`/`n`
+  are strings, not booleans; leading-zero `0755` is decimal `755`, not octal;
+  `0b1010`, `1_000`, `1:30`, and `2026-11-09` are strings, not binary,
+  underscored, sexagesimal, or timestamp values. Implicit `<<` merge keys are
+  rejected unless opted in (`MergeKeys::Apply`), and duplicate mapping keys are
+  always refused rather than silently overwritten.
+- **Implicit stripping or execution of custom tags:** non-core tags are
+  preserved on lossless `Node` trees (`UnknownTags::Preserve`) and refused on
+  typed, plain, and I-JSON projections (`UnknownTag` / `Type`). No arbitrary
+  tag constructors or object-instantiation hooks exist.
+- **UTF-16 and UTF-32 input:** only UTF-8 is accepted (with an optional leading
+  UTF-8 BOM).
+- **Streaming / event-driven parsing:** loading materializes bounded document
+  trees in memory within `Limits`; there is no incremental event stream or
+  streaming document iterator.
+- **Borrowed / zero-copy deserialization:** typed Rust loading (`from_str`,
+  `from_slice`, `from_reader`) produces `DeserializeOwned` values and does not
+  borrow `&'de str` slices from the input buffer.
+- **Comment- and style-preserving round-trip (CST editing):** `emit` writes
+  deterministic 2-space block-first Core YAML and does not retain comments,
+  quoting style, flow/block layout, or blank lines
+  ([ADR-0005](decisions/ADR-0005-data-layer-emitter-and-ijson-projection.md)).
+- **Wall-clock CPU limits:** `Limits` bound input bytes, nesting depth, node
+  counts, and owned memory, not execution time. Callers parsing untrusted input
+  should still enforce an external timeout or worker deadline.
+
+Note on end-of-input block scalars (`v0.4.0+`): for literal and folded block
+scalars ending at end of input without a trailing line break (such as
+`yaml-test-suite` `JEF9/02` and `L24T/01`), `yamlprims` `v0.4.0` follows YAML
+1.2.2 productions [165]/[171] and matches `libyaml` (`0.2.5`), `PyYAML`
+(`6.0.5`), and `gopkg.in/yaml.v3` (`v3.0.1`), whereas `yaml-test-suite`
+(`data-2022-01-17`) `in.json` expects the trailing line feed that `yamlprims`
+`v0.3.x` produced. Callers migrating from the `libyaml` family get the same
+loaded value as before on these inputs; callers upgrading from `yamlprims`
+`v0.3.x` do not.

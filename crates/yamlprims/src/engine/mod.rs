@@ -8,6 +8,7 @@ use crate::resolve::TagClass;
 use crate::value::{Location, Span, Tag};
 use granit_parser::{Event as GEvent, Marker, Parser, ScanError, Tag as GTag};
 use std::borrow::Cow;
+use std::cell::Cell;
 
 const YAML_NS: &str = "tag:yaml.org,2002:";
 
@@ -188,7 +189,56 @@ pub(crate) struct Engine<'a> {
     input: &'a str,
     bom: usize,
     opts: &'a Options,
+    /// Lines of input that start with U+FEFF, in line order (see `loc`).
+    bom_lines: Vec<BomLine>,
 }
+
+/// A line of input that starts with one or more U+FEFF.
+struct BomLine {
+    line: usize,
+    /// Byte offset of the line start in input.
+    start: usize,
+    /// Byte offset just after the leading U+FEFF run.
+    after: usize,
+    /// Column correction for markers at or after `after`, once measured.
+    delta: Cell<Option<usize>>,
+}
+
+/// The lines of input (1-based; LF, CR and CRLF breaks) that start with
+/// U+FEFF.
+fn find_bom_lines(input: &str) -> Vec<BomLine> {
+    const BOM: &str = "\u{feff}";
+    let mut out = Vec::new();
+    if !input.contains(BOM) {
+        return out;
+    }
+    let src = input.as_bytes();
+    let (mut line, mut start) = (1usize, 0usize);
+    loop {
+        if input[start..].starts_with(BOM) {
+            let mut after = start;
+            while input[after..].starts_with(BOM) {
+                after += BOM.len();
+            }
+            out.push(BomLine {
+                line,
+                start,
+                after,
+                delta: Cell::new(None),
+            });
+        }
+        let Some(i) = src[start..].iter().position(|&b| b == b'\n' || b == b'\r') else {
+            return out;
+        };
+        let mut next = start + i + 1;
+        if src[start + i] == b'\r' && src.get(next) == Some(&b'\n') {
+            next += 1;
+        }
+        line += 1;
+        start = next;
+    }
+}
+
 impl<'a> Engine<'a> {
     pub(crate) fn new(input: &'a str, bom: usize, opts: &'a Options) -> Self {
         Self {
@@ -196,6 +246,7 @@ impl<'a> Engine<'a> {
             input,
             bom,
             opts,
+            bom_lines: find_bom_lines(input),
         }
     }
     fn parser(input: &'a str, opts: &Options) -> Parser<'a, granit_parser::StrInput<'a>> {
@@ -221,10 +272,36 @@ impl<'a> Engine<'a> {
         let b = m
             .byte_offset()
             .ok_or_else(|| internal("marker without byte offset"))?;
+        let mut column = m.col() + 1;
+        // Spec §7.2 counts columns in Unicode scalar values from the line
+        // start; only the stripped initial BOM is not a column. The engine
+        // skips a document-prefix U+FEFF at the start of a line without
+        // counting it, so a marker after such a run is corrected by the run's
+        // skipped length, measured once per line.
+        if let Ok(i) = self.bom_lines.binary_search_by_key(&m.line(), |l| l.line) {
+            let bl = &self.bom_lines[i];
+            if b >= bl.after {
+                let delta = match bl.delta.get() {
+                    Some(d) => d,
+                    None => {
+                        let chars = self
+                            .input
+                            .get(bl.start..b)
+                            .ok_or_else(|| internal("marker outside input"))?
+                            .chars()
+                            .count();
+                        let d = (chars + 1).saturating_sub(column);
+                        bl.delta.set(Some(d));
+                        d
+                    }
+                };
+                column += delta;
+            }
+        }
         Ok(Location {
             byte_offset: b + self.bom,
             line: m.line(),
-            column: m.col() + 1,
+            column,
         })
     }
 
@@ -403,7 +480,9 @@ impl<'a> Engine<'a> {
             }
         }
         let line_text = &before[line_start..];
-        let column = line_text.trim_start_matches('\u{feff}').chars().count() + 1;
+        // Every U+FEFF in input is a column (spec §7.2); the stripped initial
+        // BOM is not part of input.
+        let column = line_text.chars().count() + 1;
         let detail = match kind {
             SyntaxKind::ExpectedWhitespace => "expected whitespace",
             _ => EXPECTED_TAG_DIRECTIVE_BANG_DETAIL,
@@ -513,12 +592,20 @@ impl<'a> Engine<'a> {
             ),
             GEvent::DocumentEnd => Event::DocumentEnd,
             GEvent::Alias(id) => Event::Alias(id),
-            GEvent::Scalar(text, style, anchor, tag) => Event::Scalar(
-                text,
-                scalar_style(style),
-                anchor,
-                tag.as_deref().map(|t| classify(Some(t))),
-            ),
+            GEvent::Scalar(mut text, style, anchor, tag) => {
+                let style = scalar_style(style);
+                if matches!(style, ScalarStyle::Literal | ScalarStyle::Folded)
+                    && block_scalar_eof_line_feed(self.input, &span, &text)
+                {
+                    text.to_mut().pop();
+                }
+                Event::Scalar(
+                    text,
+                    style,
+                    anchor,
+                    tag.as_deref().map(|t| classify(Some(t))),
+                )
+            }
             GEvent::SequenceStart(style, anchor, tag) => Event::SequenceStart(
                 structure_style(style),
                 anchor,
@@ -678,6 +765,72 @@ fn tag_directive_fault(src: &[u8], pct: usize) -> Option<(SyntaxKind, usize)> {
         Some(&b) if !is_blank(b) && !is_breakz(b) => Some((SyntaxKind::ExpectedWhitespace, end)),
         _ => None,
     }
+}
+
+/// Whether the engine appended a line feed that is not in the source to a
+/// block scalar ending at end of input. It adds one when the scalar's last
+/// content line ends at end of input, and for a keep scalar with no content
+/// lines whose only line break is the header's, followed by blanks. YAML 1.2.2
+/// production [165] matches end of input without a line break, so spec §7.2
+/// adds none at end of input.
+fn block_scalar_eof_line_feed(input: &str, span: &granit_parser::Span, value: &str) -> bool {
+    let src = input.as_bytes();
+    if src.is_empty() || !value.ends_with('\n') {
+        return false;
+    }
+    let (Some(start), Some(end)) = (span.start.byte_offset(), span.end.byte_offset()) else {
+        return false;
+    };
+    if end != src.len() || matches!(src[src.len() - 1], b'\n' | b'\r') {
+        return false;
+    }
+    let line_start = src
+        .iter()
+        .rposition(|&b| b == b'\n' || b == b'\r')
+        .map_or(0, |i| i + 1);
+    if src[line_start..].iter().any(|&b| b != b' ' && b != b'\t') {
+        // The last line has content, so the scalar's last content line ends
+        // at end of input.
+        return true;
+    }
+    // A blanks-only last line. The keep scalar with no content lines, whose
+    // only break is the header's, gets a line feed.
+    let mut breaks = 0usize;
+    let mut i = start;
+    while i < src.len() {
+        match src[i] {
+            b'\n' => breaks += 1,
+            b'\r' => {
+                breaks += 1;
+                if src.get(i + 1) == Some(&b'\n') {
+                    i += 1;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if breaks == 1 && value == "\n" {
+        return true;
+    }
+    // Otherwise the last line is a content line, and gets a line feed, when it
+    // is longer than the content indentation n (YAML 1.2.2 [171]). The scalar's
+    // span starts on its first content line, which the value holds after one
+    // line feed per leading empty line; n is that line's leading spaces minus
+    // the value's leading spaces there.
+    let rest = value.trim_start_matches('\n').as_bytes();
+    if rest.is_empty() {
+        return false;
+    }
+    let first = src[..start]
+        .iter()
+        .rposition(|&b| b == b'\n' || b == b'\r')
+        .map_or(0, |i| i + 1);
+    let lead = |s: &[u8]| s.iter().take_while(|&&b| b == b' ').count();
+    let Some(n) = lead(&src[first..]).checked_sub(lead(rest)) else {
+        return false;
+    };
+    src.len() - line_start > n
 }
 
 fn scalar_style(style: granit_parser::ScalarStyle) -> ScalarStyle {

@@ -1,6 +1,6 @@
 # Conformance checks
 
-The core baseline is tested against specification revision 1.5, the included
+The core baseline is tested against specification revision 1.9, the included
 synthetic truth/wire regressions and the exact structcorpus inventory of the
 signed `v0.1.0` release (tag object `d9d37e9d937041cebc41c31380dd02381f34dc23`,
 commit `d04cd325262717b2fcec1884536c6f72398e3b63`).
@@ -85,3 +85,20 @@ The corpus driver is a core example and uses development dependencies only.
 Allocation instrumentation lives in integration tests; it is not part of the
 production library. Generators are retained as review tools and are not invoked
 by CI or tests to bless expected output.
+
+`vectors/cases-expected.jsonl` holds the expected results for the YAML-source
+cases in `vectors/cases.jsonl`, one record per case `id`. They were written
+from the specification text and the case inputs alone, independently of every
+implementation. They are never generated from implementation output or changed
+to make an implementation pass; a change needs a citation of the specification.
+Each record lists the sections it relies on in `clauses`. Each output column
+is either `{"ok": text}` with the exact expected bytes, or `{"error": {...}}`
+with the expected `kind`, `detail`, `site`, `path` and `related` (`message` is
+not compared). The columns are `load` (the wire envelope), `plain`, `emit`,
+`ijson` and `lint`. `excluded` maps any column the specification does not
+determine to the reason; that column is `null`. A `null` column without a
+reason is one whose operation does not run for the case (`emit` after a failed
+load, `plain` when `check_plain` is false). `make crosscheck` grades the Rust
+output against every expected column and requires a record for every
+YAML-source case; the Go, TypeScript and Python outputs must match Rust byte
+for byte.

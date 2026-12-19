@@ -446,16 +446,34 @@ func TestOrdinaryVsIndentlessSequenceSpansAndBOMCoordinates(t *testing.T) {
 
 func TestBlockScalarChompingAndTagClassification(t *testing.T) {
 	opts := DefaultOptions()
-	// EOF keep-chomping with indented whitespace-only line vs header-only.
+	// EOF keep-chomping: an indented whitespace-only tail without a line break
+	// adds no break (spec §7.2), the same as a header-only scalar.
 	cases := []struct {
 		src  string
 		want string
 	}{
-		{"- |+\n  ", "\n"},
+		{"- |+\n  ", ""},
+		{"- |+\n  x", "x"},
+		{"- |\n  x", "x"},
+		{"- >\n  x\n  y", "x y"},
+		{"- |+\n  x\n\n  ", "x\n\n"},
 		{"- |+\n", ""},
 		{"- |-\n  hello\n\n", "hello"},
 		{"- |\n  hello\n\n", "hello\n"},
 		{"- |+\n  hello\n\n", "hello\n\n"},
+		// A last line of blanks longer than the content indentation is a
+		// content line (YAML 1.2.2 [171]) and ends at end of input without a
+		// line feed; one no longer than the indentation adds nothing.
+		{"- |\n  x\n   ", "x\n "},
+		{"- |+\n  x\n   ", "x\n "},
+		{"- >\n  x\n   ", "x\n "},
+		{"- |\n  x\n  \t", "x\n\t"},
+		{"- |1\n  ", " "},
+		{"- |2+\n\n   ", "\n "},
+		{"- |1\n   x\n  ", "  x\n "},
+		{"- |\n  x\n  ", "x\n"},
+		{"- |+\n  x\n  ", "x\n"},
+		{"- |-\n  x\n   ", "x\n "},
 	}
 	for _, tc := range cases {
 		eng := New(tc.src, 0, opts)

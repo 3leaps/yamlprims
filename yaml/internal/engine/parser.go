@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"unicode/utf8"
 )
 
 // EventKind identifies the type of a parser Event.
@@ -1035,6 +1036,49 @@ type Engine struct {
 	bom         int
 	maxDepth    int
 	nativeDepth int
+	// bomLines holds, for each line of input that starts with a U+FEFF, the
+	// column correction for markers after it (see loc).
+	bomLines map[int]*bomLine
+}
+
+// bomLine records a line of input that starts with one or more U+FEFF.
+type bomLine struct {
+	start int // byte offset of the line start in input
+	after int // byte offset just after the leading U+FEFF run
+	delta int // column correction, valid when known
+	known bool
+}
+
+// findBOMLines returns the lines of input (1-based, LF, CR and CRLF breaks)
+// that start with U+FEFF, or nil if there are none.
+func findBOMLines(input string) map[int]*bomLine {
+	const bomBytes = "\xEF\xBB\xBF"
+	if !strings.Contains(input, bomBytes) {
+		return nil
+	}
+	var out map[int]*bomLine
+	line, start := 1, 0
+	for {
+		if strings.HasPrefix(input[start:], bomBytes) {
+			after := start
+			for strings.HasPrefix(input[after:], bomBytes) {
+				after += len(bomBytes)
+			}
+			if out == nil {
+				out = make(map[int]*bomLine)
+			}
+			out[line] = &bomLine{start: start, after: after}
+		}
+		i := strings.IndexAny(input[start:], "\r\n")
+		if i < 0 {
+			return out
+		}
+		next := start + i + 1
+		if input[start+i] == '\r' && next < len(input) && input[next] == '\n' {
+			next++
+		}
+		line, start = line+1, next
+	}
 }
 
 // New constructs an Engine over a BOM-stripped UTF-8 string and its BOM byte
@@ -1047,6 +1091,7 @@ func New(input string, bom int, opts Options) *Engine {
 		bom:         bom,
 		maxDepth:    opts.Limits.MaxDepth,
 		nativeDepth: nativeDepth,
+		bomLines:    findBOMLines(input),
 	}
 }
 
@@ -1183,17 +1228,100 @@ func (e *Engine) Next() (Event, EventSpan, bool, *Error) {
 	if err != nil {
 		return Event{}, EventSpan{}, false, err
 	}
+	if ev.Kind == EventScalar && (ev.ScalarStyle == ScalarStyleLiteral || ev.ScalarStyle == ScalarStyleFolded) &&
+		blockScalarEOFLineFeed(e.input, raw, ev.Value) {
+		ev.Value = ev.Value[:len(ev.Value)-1]
+	}
 	return ev, span, true, nil
+}
+
+// blockScalarEOFLineFeed reports whether the scanner appended a line feed
+// that is not in the source to a block scalar ending at end of input. The
+// engine adds one when the scalar's last content line ends at end of input,
+// and for a keep scalar with no content lines whose only line break is the
+// header's, followed by blanks. YAML 1.2.2 production [165] matches end of
+// input without a line break, so spec §7.2 adds none at end of input.
+func blockScalarEOFLineFeed(input string, raw rawSpan, value string) bool {
+	if len(input) == 0 || len(value) == 0 || value[len(value)-1] != '\n' {
+		return false
+	}
+	if !raw.end.hasByteOffset || raw.end.byteOffset != len(input) || !raw.start.hasByteOffset {
+		return false
+	}
+	last := input[len(input)-1]
+	if last == '\n' || last == '\r' {
+		return false
+	}
+	lineStart := strings.LastIndexAny(input, "\r\n") + 1
+	for i := lineStart; i < len(input); i++ {
+		if input[i] != ' ' && input[i] != '\t' {
+			// The last line has content, so the scalar's last content line
+			// ends at end of input.
+			return true
+		}
+	}
+	// A blanks-only last line. The keep scalar with no content lines, whose
+	// only break is the header's, gets a line feed.
+	breaks := 0
+	for i := raw.start.byteOffset; i < len(input); i++ {
+		switch input[i] {
+		case '\n':
+			breaks++
+		case '\r':
+			breaks++
+			if i+1 < len(input) && input[i+1] == '\n' {
+				i++
+			}
+		}
+	}
+	if breaks == 1 && value == "\n" {
+		return true
+	}
+	// Otherwise the last line is a content line, and gets a line feed, when it
+	// is longer than the content indentation n (YAML 1.2.2 [171]). The scalar's
+	// span starts on its first content line, which the value holds after one
+	// line feed per leading empty line; n is that line's leading spaces minus
+	// the value's leading spaces there.
+	rest := strings.TrimLeft(value, "\n")
+	if rest == "" {
+		return false
+	}
+	first := strings.LastIndexAny(input[:raw.start.byteOffset], "\r\n") + 1
+	lead := func(s string) int {
+		i := 0
+		for i < len(s) && s[i] == ' ' {
+			i++
+		}
+		return i
+	}
+	n := lead(input[first:]) - lead(rest)
+	if n < 0 {
+		return false
+	}
+	return len(input)-lineStart > n
 }
 
 func (e *Engine) loc(m Marker) (Location, *Error) {
 	if !m.hasByteOffset {
 		return Location{}, newInternalError("parser emitted a marker without a byte offset on slice input")
 	}
+	column := m.col + 1
+	// Spec §7.2 counts columns in Unicode scalar values from the line start;
+	// only the stripped initial BOM is not a column. The scanner skips a
+	// document-prefix U+FEFF at the start of a line without counting it, so
+	// a marker after such a run is corrected by the run's skipped length,
+	// measured once per line.
+	if bl := e.bomLines[m.line]; bl != nil && m.byteOffset >= bl.after {
+		if !bl.known {
+			bl.delta = utf8.RuneCountInString(e.input[bl.start:m.byteOffset]) + 1 - column
+			bl.known = true
+		}
+		column += bl.delta
+	}
 	return Location{
 		ByteOffset: m.byteOffset + e.bom,
 		Line:       m.line,
-		Column:     m.col + 1,
+		Column:     column,
 	}, nil
 }
 

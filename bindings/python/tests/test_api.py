@@ -202,7 +202,7 @@ class TestApi(unittest.TestCase):
         with self.assertRaises(YamlprimsError) as cm:
             to_plain(doc_int_key)
         self.assertEqual(cm.exception.kind, "type")
-        self.assertEqual(cm.exception.detail, {"expected": "plain JSON value", "found": "non-string key"})
+        self.assertEqual(cm.exception.detail, {"expected": "plain mapping string key", "found": "non-string key"})
 
         with self.assertRaises(YamlprimsError) as cm2:
             encode_plain(doc_int_key)
@@ -212,15 +212,29 @@ class TestApi(unittest.TestCase):
         doc_tag = load("a: !custom hello\n")
         with self.assertRaises(YamlprimsError) as cm3:
             to_plain(doc_tag)
-        self.assertEqual(cm3.exception.kind, "type")
-        self.assertEqual(
-            cm3.exception.detail,
-            {"expected": "plain JSON value", "found": "tagged value"},
-        )
+        # Spec §11.3: a tagged value is unknown_tag.
+        self.assertEqual(cm3.exception.kind, "unknown_tag")
+        self.assertEqual(cm3.exception.detail, {})
 
         with self.assertRaises(YamlprimsError) as cm4:
             encode_plain(doc_tag)
-        self.assertEqual(cm4.exception.kind, "type")
+        self.assertEqual(cm4.exception.kind, "unknown_tag")
+
+        # A loss on a synthetic node under a source-spanned parent is not_source
+        # with the parent's start as last_known (spec §7.1, §11.3).
+        import dataclasses
+
+        src_seq = load("[1]\n").root
+        synth_tag = dataclasses.replace(load("!x 1\n").root, span=None, tag_start=None)
+        mixed = dataclasses.replace(src_seq, value=[synth_tag])
+        for fn in (to_plain, encode_plain):
+            with self.assertRaises(YamlprimsError) as cm_mixed:
+                fn(mixed)
+            self.assertEqual(cm_mixed.exception.kind, "unknown_tag")
+            self.assertEqual(cm_mixed.exception.site, {"not_source": {"last_known": src_seq.span.start}})
+        with self.assertRaises(YamlprimsError) as cm_synth:
+            encode_plain(synth_tag)
+        self.assertEqual(cm_synth.exception.site, {"not_source": {"last_known": None}})
 
         # Non-finite float allowed in to_plain (Python float supports nan/inf), rejected in encode_plain
         doc_nan = load("a: .nan\n")
@@ -228,11 +242,9 @@ class TestApi(unittest.TestCase):
         self.assertTrue(math.isnan(plain_obj["a"]))
         with self.assertRaises(YamlprimsError) as cm5:
             encode_plain(doc_nan)
-        self.assertEqual(cm5.exception.kind, "type")
-        self.assertEqual(
-            cm5.exception.detail,
-            {"expected": "plain JSON value", "found": "non-finite float"},
-        )
+        # Spec §11.3: a non-finite float in plain JSON text is float_out_of_range.
+        self.assertEqual(cm5.exception.kind, "float_out_of_range")
+        self.assertEqual(cm5.exception.detail, {})
 
     def test_cycle_detection_and_tree_limits(self) -> None:
         # Public Node("sequence", value=items) freezes items into an immutable tuple at construction.
@@ -717,9 +729,15 @@ class TestApi(unittest.TestCase):
         self.assertEqual(cm_ns_key.exception.kind, "type")
         self.assertEqual(
             cm_ns_key.exception.detail,
-            {"expected": "plain mapping string key", "found": "int"},
+            {"expected": "plain mapping string key", "found": "non-string key"},
         )
         self.assertEqual(cm_ns_key.exception.location(), Location(0, 1, 1))
+
+        # A Tagged key fails as Tagged first (spec §11.3, as §11.6 Rule 4).
+        with self.assertRaises(YamlprimsError) as cm_tag_key:
+            safe_load("!k 1: one\n")
+        self.assertEqual(cm_tag_key.exception.kind, "unknown_tag")
+        self.assertEqual(cm_tag_key.exception.location(), Location(3, 1, 4))
 
         # safe_dump / safe_dump_all with stream=None and with short-writing stream
         self.assertEqual(safe_dump({"flag": "yes"}), "flag: 'yes'\n")

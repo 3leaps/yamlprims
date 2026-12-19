@@ -536,32 +536,33 @@ fn scanner_failure_at_end_of_input_with_directive_text_is_an_error() {
 fn bom_and_comment_prologues() {
     let unexpected = ErrorKind::Syntax(SyntaxKind::UnexpectedCharacter);
     let cases: Vec<(&str, &str, ErrorKind, Site)> = vec![
-        // `a\n` + `...\n` = 6 bytes, a 3-byte BOM, so `%` is byte 9 (column 1:
-        // the BOM is not a column) and the prefix after `%TAG !e!` is byte 17.
+        // `a\n` + `...\n` = 6 bytes, a 3-byte BOM, so `%` is byte 9 and the
+        // prefix after `%TAG !e!` is byte 17. Off line 1 a U+FEFF is a column
+        // (§7.2), so `%` is column 2.
         (
             "bom gap",
             "a\n...\n\u{feff}%TAG !e!tag:x:\n--- x\n",
             GAP,
-            at(17, 3, 9),
+            at(17, 3, 10),
         ),
         (
             "bom underscore, used",
             "a\n...\n\u{feff}%TAG !a_b! tag:x:\n--- !a_b!v x\n",
             BANG,
-            at(9, 3, 1),
+            at(9, 3, 2),
         ),
         (
             "bom underscore, unused",
             "a\n...\n\u{feff}%TAG !a_b! tag:x:\n--- x\n",
             BANG,
-            at(9, 3, 1),
+            at(9, 3, 2),
         ),
-        // Two BOMs: `%` at byte 12, prefix at 20, still column 9.
+        // Two BOMs: `%` at byte 12 (column 3), prefix at byte 20, column 11.
         (
             "double bom gap",
             "a\n...\n\u{feff}\u{feff}%TAG !e!x:\n--- x\n",
             GAP,
-            at(20, 3, 9),
+            at(20, 3, 11),
         ),
         // pinned: `%TAG !e!x: #` is 12 bytes; U+0001 at byte 12, column 13.
         (

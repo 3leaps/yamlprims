@@ -50,7 +50,7 @@ case "${target}" in
     ;;
   *) echo "build-wheel: unsupported target ${target}" >&2; exit 2 ;;
 esac
-rustc --version | grep -q "^rustc ${toolchain} " || { echo "build-wheel: rustc is not ${toolchain}" >&2; exit 1; }
+grep -q "^rustc ${toolchain} " <<< "$(rustc --version)" || { echo "build-wheel: rustc is not ${toolchain}" >&2; exit 1; }
 [ "$(rustc -vV | awk '/^host:/{print $2}')" = "${target}" ] || { echo "build-wheel: rustc host is not ${target}" >&2; exit 1; }
 
 "${python}" -I -m venv "${work}/build"

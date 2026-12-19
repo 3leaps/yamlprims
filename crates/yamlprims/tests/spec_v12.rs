@@ -772,9 +772,11 @@ fn empty_block_nested() {
 
 /// Beyond the table: the decoded value follows chomping alone (strip and clip give "",
 /// keep gives one LF per blank line), for literal and folded styles, spaces-only lines,
-/// comments and end of input. A lone spaces-only line at end of input with no line break
-/// counts as one kept line, as in yaml-test-suite JEF9/02 (`- |+\n   ` is `"\n"`). Spans here are not pinned by the spec (the rule is anchored
-/// to the engine's marker); they must satisfy coordinates, containment and floors.
+/// comments and end of input. An unterminated spaces-only line at end of input adds no
+/// line break per YAML 1.2.2 [165] and spec §7.2 (`- |+\n   ` loads as `""`, matching
+/// libyaml rather than yaml-test-suite JEF9/02 `in.json`, which expects `"\n"`). Spans
+/// here are not pinned by the spec (the rule is anchored to the engine's marker); they
+/// must satisfy coordinates, containment and floors.
 #[test]
 fn empty_block_chomping_values() {
     for style in ['|', '>'] {
@@ -785,7 +787,8 @@ fn empty_block_chomping_values() {
                 ("  \n", 1),
                 ("\n\n", 2),
                 ("  \n \n", 2),
-                ("  ", 1),
+                // An unterminated spaces-only tail adds no break (§7.2).
+                ("  ", 0),
             ] {
                 for (tail, comment) in [("", ""), ("x: 1\n", ""), ("x: 1\n", " # c")] {
                     if !body.is_empty() && !body.ends_with('\n') && !tail.is_empty() {
