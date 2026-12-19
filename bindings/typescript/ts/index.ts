@@ -867,7 +867,7 @@ export function validateEmitOptions(options?: EmitOptionsInput): EmitOptions {
 }
 
 const encoder = new TextEncoder();
-const decoder = new TextDecoder("utf-8", { fatal: true });
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 function assertWellFormedUnicode(s: string, label: string): void {
   if (typeof s !== "string") {

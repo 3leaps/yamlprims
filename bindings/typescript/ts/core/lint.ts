@@ -247,7 +247,7 @@ function classifyUntaggedPlain(raw: string): ScalarHazard {
 }
 
 const utf8Enc = new TextEncoder();
-const utf8Dec = new TextDecoder("utf-8", { fatal: false });
+const utf8Dec = new TextDecoder("utf-8", { fatal: false, ignoreBOM: true });
 
 function boundUtf8Str(s: string, maxBytes: number): string {
   const bytes = utf8Enc.encode(s);

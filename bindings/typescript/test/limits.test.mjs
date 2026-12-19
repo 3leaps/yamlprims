@@ -119,3 +119,35 @@ test("linear-time scaling: string building, long digit runs, and emitter/lint sc
   assert.equal(lintRes.truncated, true);
   assert.ok(elapsedLint < 5000, `5000-entry lint took ${elapsedLint.toFixed(1)}ms`);
 });
+
+test("leading U+FEFF inside scalars, mapping keys, local tags, and emit/reload is preserved", () => {
+  // Quoted scalar and block scalar retain leading U+FEFF
+  const quoted = load('"\uFEFFabc"\n');
+  assert.equal(quoted.root.kind, "string");
+  assert.equal(quoted.root.value, "\uFEFFabc");
+
+  const block = load("|\n  \uFEFFabc\n");
+  assert.equal(block.root.kind, "string");
+  assert.equal(block.root.value, "\uFEFFabc\n");
+
+  // Distinct mapping keys "\uFEFFabc" and "abc" must not collide
+  const mapDoc = load('"\uFEFFabc": 1\n"abc": 2\n');
+  assert.equal(mapDoc.root.kind, "mapping");
+  assert.equal(mapDoc.root.entries.length, 2);
+  assert.equal(mapDoc.root.entries[0][0].value, "\uFEFFabc");
+  assert.equal(mapDoc.root.entries[1][0].value, "abc");
+
+  // Local tag percent-encoded U+FEFF retains leading U+FEFF in both uri and suffix
+  const tagged = load("!%EF%BB%BFtag val\n");
+  assert.equal(tagged.root.kind, "tagged");
+  assert.equal(tagged.root.tag.uri, "!\uFEFFtag");
+  assert.equal(tagged.root.tag.suffix, "\uFEFFtag");
+
+  // Emit and reload round-trip preserves leading U+FEFF
+  const emitted = dump(mapDoc);
+  const reloaded = load(emitted);
+  assert.equal(reloaded.root.kind, "mapping");
+  assert.equal(reloaded.root.entries.length, 2);
+  assert.equal(reloaded.root.entries[0][0].value, "\uFEFFabc");
+  assert.equal(reloaded.root.entries[1][0].value, "abc");
+});

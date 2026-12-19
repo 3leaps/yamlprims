@@ -9,7 +9,7 @@ export const YAML_NAMESPACE_PREFIX = "tag:yaml.org,2002:";
 export const I128_MIN = -170141183460469231731687303715884105728n;
 export const U128_MAX = 340282366920938463463374607431768211455n;
 
-const utf8Decoder = new TextDecoder("utf-8", { fatal: false });
+const utf8Decoder = new TextDecoder("utf-8", { fatal: false, ignoreBOM: true });
 
 export function bstrToString(b: BStr): string {
   let ascii = true;

@@ -31,8 +31,9 @@ tarball="$(cd "${pkg}" && npm pack --silent --pack-destination "${work}")"
 tarball="${work}/${tarball##*/}"
 [ "${tarball##*/}" = "3leaps-yamlprims-${version}.tgz" ] || { echo "ts-check: unexpected tarball ${tarball##*/}" >&2; exit 1; }
 
-# Scan packed tarball: zero .wasm files, zero WebAssembly/eval/Function/Node-only
-# imports, and zero build-host paths (ADR-0006 runtime posture).
+# Scan packed tarball: zero .wasm files, zero WebAssembly/eval/Function/dynamic
+# import/non-relative imports/require/process/Buffer, and zero build-host paths
+# (ADR-0006 runtime posture). Also verifies negative controls against the scanner.
 physical_root="$(pwd -P)"
 "${python}" -I - "${tarball}" "${physical_root}" "${HOME}" <<'PY'
 import re, sys, tarfile
@@ -41,10 +42,42 @@ tarball, physical_root, home = sys.argv[1:4]
 forbidden_patterns = [
     ("WebAssembly", re.compile(r"\bWebAssembly\b")),
     ("eval(", re.compile(r"\beval\s*\(")),
-    ("new Function", re.compile(r"\bnew\s+Function\s*\(")),
-    ("node: import", re.compile(r"""["']node:[a-z0-9_/-]+["']""")),
+    ("Function(", re.compile(r"\bFunction\s*\(")),
+    ("dynamic import(", re.compile(r"\bimport\s*\(")),
     ("require(", re.compile(r"\brequire\s*\(")),
+    ("process.", re.compile(r"\bprocess\s*\.")),
+    ("Buffer.", re.compile(r"\bBuffer\s*\.")),
 ]
+static_import_re = re.compile(
+    r"""(?:^|[\s;])(?:import|export)\s+(?:[^'"]*?\s+from\s+)?["']([^"']+)["']""",
+    re.M,
+)
+
+def scan_js(name, text):
+    errs = []
+    for label, pat in forbidden_patterns:
+        if pat.search(text):
+            errs.append(f"{name}: forbidden pattern {label}")
+    for m in static_import_re.finditer(text):
+        spec = m.group(1)
+        if not (spec.startswith("./") or spec.startswith("../")):
+            errs.append(f"{name}: non-relative import specifier {spec!r}")
+    for host_path in (physical_root, home):
+        if host_path and host_path in text:
+            errs.append(f"{name}: embeds build-host path {host_path}")
+    return errs
+
+# Negative controls: scanner must reject direct Function(), bare platform
+# imports, and dynamic import().
+for label, sample in (
+    ("direct Function()", 'const f = Function("return 1")();'),
+    ("bare fs import", 'import fs from "fs";'),
+    ("side-effect bare import", 'import "node:fs";'),
+    ("dynamic import()", 'const m = import("./other.js");'),
+):
+    if not scan_js("<control>", sample):
+        sys.exit(f"ts-check: posture scanner negative control failed to reject {label}")
+
 js_files = 0
 required_files = {
     "package/LICENSE-APACHE",
@@ -69,12 +102,7 @@ with tarfile.open(tarball, "r:gz") as tf:
             js_files += 1
             data = tf.extractfile(m).read()
             text = data.decode("utf-8")
-            for label, pat in forbidden_patterns:
-                if pat.search(text):
-                    errors.append(f"{m.name}: forbidden pattern {label}")
-            for host_path in (physical_root, home):
-                if host_path and host_path in text:
-                    errors.append(f"{m.name}: embeds build-host path {host_path}")
+            errors.extend(scan_js(m.name, text))
 
 missing = sorted(required_files - seen)
 if missing:
@@ -85,7 +113,7 @@ if errors:
     for e in errors:
         print("ts-check:", e, file=sys.stderr)
     sys.exit(1)
-print(f"ts-check: tarball runtime-posture scan passed ({js_files} JS files, 0 wasm/eval/node imports)", file=sys.stderr)
+print(f"ts-check: tarball runtime-posture scan passed ({js_files} JS files, 0 wasm/eval/non-relative imports)", file=sys.stderr)
 PY
 
 # A consumer project: the tarball, nothing else, no registry access.

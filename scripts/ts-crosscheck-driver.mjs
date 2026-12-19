@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import {
   YamlprimsError,
   decodeWire,
-  defaultIjsonOptions,
+  defaultOptions,
   dumpAll,
   encode,
   encodeError,
@@ -17,7 +17,30 @@ import {
   loadAllBytes,
   loadBytes,
   loadIjson,
+  validateOptions,
 } from "../bindings/typescript/dist/index.js";
+
+function makeWidenedOpts(opts) {
+  const def = defaultOptions();
+  return {
+    mergeKeys: opts.mergeKeys,
+    unknownTags: opts.unknownTags,
+    limits: {
+      ...def.limits,
+      maxDepth: Math.max(def.limits.maxDepth, opts.limits.maxDepth, 255),
+      maxNodes: Math.max(def.limits.maxNodes, opts.limits.maxNodes),
+      maxExpandedNodes: Math.max(def.limits.maxExpandedNodes, opts.limits.maxExpandedNodes),
+      maxAliasEvents: Math.max(def.limits.maxAliasEvents, opts.limits.maxAliasEvents),
+      maxOwnedBytes: Math.max(def.limits.maxOwnedBytes, opts.limits.maxOwnedBytes),
+      maxScalarBytes: Math.max(def.limits.maxScalarBytes, opts.limits.maxScalarBytes),
+      maxKeyBytes: Math.max(def.limits.maxKeyBytes, opts.limits.maxKeyBytes),
+      maxMappingEntries: Math.max(def.limits.maxMappingEntries, opts.limits.maxMappingEntries),
+      maxDocuments: Math.max(def.limits.maxDocuments, opts.limits.maxDocuments),
+      maxOutputBytes: Math.max(def.limits.maxOutputBytes, opts.limits.maxOutputBytes, 64 * 1024 * 1024),
+      maxWarnings: Math.max(def.limits.maxWarnings, opts.limits.maxWarnings),
+    },
+  };
+}
 
 const input = readFileSync(0, "utf8");
 for (const line of input.split("\n")) {
@@ -26,11 +49,12 @@ for (const line of input.split("\n")) {
   const bytes = r.input_hex
     ? Uint8Array.from(Buffer.from(r.input_hex, "hex"))
     : new TextEncoder().encode(r.input ?? "");
-  const opts = {
+  const opts = validateOptions({
     mergeKeys: r.merge ?? "reject",
     unknownTags: r.unknown_tags ?? "preserve",
     ...(r.limits ? { limits: r.limits } : {}),
-  };
+  });
+  const widened = makeWidenedOpts(opts);
 
   let wire = "";
   let roundtrip = "";
@@ -45,33 +69,36 @@ for (const line of input.split("\n")) {
     wire = encode(docs, opts);
   } catch (e) {
     if (e instanceof YamlprimsError) {
-      wire = encodeError(e, opts);
+      wire = encodeError(e, widened);
     } else {
       throw e;
     }
   }
 
   try {
-    const decoded = decodeWire(wire, opts, bytes);
-    roundtrip = decoded.kind === "documents" ? encode(decoded.documents, opts) : encodeError(decoded.error, opts);
+    const decoded = decodeWire(wire, widened, bytes);
+    roundtrip =
+      decoded.kind === "documents"
+        ? encode(decoded.documents, widened)
+        : encodeError(decoded.error, widened);
   } catch (e) {
     if (e instanceof YamlprimsError) {
-      roundtrip = encodeError(e, opts);
+      roundtrip = encodeError(e, widened);
     } else {
       throw e;
     }
   }
 
   if (r.check_plain) {
-    if (docs !== null && docs.length === 1) {
-      try {
-        plain = encodePlain(docs[0], opts);
-      } catch (e) {
-        if (e instanceof YamlprimsError) plain = encodeError(e, opts);
-        else throw e;
+    try {
+      const singleDoc = loadBytes(bytes, opts);
+      plain = encodePlain(singleDoc, opts);
+    } catch (e) {
+      if (e instanceof YamlprimsError) {
+        plain = encodeError(e, widened);
+      } else {
+        throw e;
       }
-    } else {
-      plain = wire;
     }
   }
 
@@ -79,22 +106,24 @@ for (const line of input.split("\n")) {
     try {
       emit = dumpAll(docs);
     } catch (e) {
-      if (e instanceof YamlprimsError) emit = encodeError(e, opts);
-      else throw e;
+      if (e instanceof YamlprimsError) {
+        emit = encodeError(e, widened);
+      } else {
+        throw e;
+      }
     }
   }
 
   {
-    const ijOpts = {
-      ...defaultIjsonOptions(),
-      mergeKeys: opts.mergeKeys,
-      ...(r.limits ? { limits: { ...defaultIjsonOptions().limits, ...r.limits } } : {}),
-    };
+    const ijOpts = { ...opts, unknownTags: "reject" };
     try {
       ijson = loadIjson(bytes, ijOpts);
     } catch (e) {
-      if (e instanceof YamlprimsError) ijson = encodeError(e, opts);
-      else throw e;
+      if (e instanceof YamlprimsError) {
+        ijson = encodeError(e, widened);
+      } else {
+        throw e;
+      }
     }
   }
 
@@ -102,8 +131,11 @@ for (const line of input.split("\n")) {
     try {
       lint = encodeLint(lintYaml11(bytes, opts), opts);
     } catch (e) {
-      if (e instanceof YamlprimsError) lint = encodeError(e, opts);
-      else throw e;
+      if (e instanceof YamlprimsError) {
+        lint = encodeError(e, widened);
+      } else {
+        throw e;
+      }
     }
   }
 
