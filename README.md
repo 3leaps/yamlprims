@@ -5,7 +5,7 @@ starting with the contract.**
 
 The repository contains the [specification](docs/spec/yamlprims-spec.md),
 [build specification](docs/build-spec.md), [decision records](docs/decisions/README.md),
-the `Profile B` Rust (`crates/yamlprims`, `yamlprims` on crates.io) and pure-Go (`github.com/3leaps/yamlprims/yaml`) cores, isolated TypeScript WASM (`bindings/typescript/`, `@3leaps/yamlprims` on npm) and Python `PyO3/maturin` (`bindings/python/`, `yamlprims` on PyPI) bindings, and the [CLI](crates/yamlprims-cli/README.md). See [implementation status](docs/implementation.md), the [v0.4.0 release notes](docs/releases/v0.4.0.md), the [libyaml migration guide](docs/migrating-from-libyaml.md), and the [containment and workload evidence](docs/benchmarks.md) for current coverage
+the `Profile B` Rust (`crates/yamlprims`, `yamlprims` on crates.io) and pure-Go (`github.com/3leaps/yamlprims/yaml`) cores, isolated TypeScript WASM (`bindings/typescript/`, `@3leaps/yamlprims` on npm) and Python `PyO3/maturin` (`bindings/python/`, `yamlprims` on PyPI) bindings, and the [CLI](crates/yamlprims-cli/README.md). See [implementation status](docs/implementation.md), the [v0.4.0 release notes](docs/releases/v0.4.0.md), the [`yaml-test-suite` results](docs/yaml-test-suite.md), the [libyaml migration guide](docs/migrating-from-libyaml.md), and the [containment and workload evidence](docs/benchmarks.md) for current coverage
 and remaining work.
 
 ## What we are building
@@ -56,9 +56,21 @@ make check         # checks the specification release; no Rust toolchain require
 make test-rust     # runs the included core, truth, wire and stack regressions
 make test-go       # runs the pure-Go twin unit, admission, truth and wire tests
 make crosscheck    # verifies Rust and Go byte-for-byte wire, round-trip and plain parity
+make yaml-test-suite # runs pinned yaml-test-suite (data-2022-01-17) against Rust and Go
 make ts-check      # builds and tests the @3leaps/yamlprims WASM package and verifies corpus parity
 make python-check  # builds and tests the yamlprims abi3 wheel and verifies corpus parity
 ```
+
+### `yaml-test-suite` (`data-2022-01-17`, 402 cases)
+
+| Engine / Binding | Valid accepted (equal `in.json`) | Valid accepted (no `in.json`) | Valid accepted (diff) | Valid refused | Invalid refused | Invalid accepted |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rust core (`yamlprims`) | 277 | 27 | 2 (`JEF9/02`, `L24T/01`) | 2 (`2JQS`, `X38W`) | 94 | 0 |
+| Pure Go twin (`github.com/3leaps/yamlprims/yaml`) | 277 | 27 | 2 (`JEF9/02`, `L24T/01`) | 2 (`2JQS`, `X38W`) | 94 | 0 |
+| TypeScript WASM (`@3leaps/yamlprims`)\* | 277 | 27 | 2 (`JEF9/02`, `L24T/01`) | 2 (`2JQS`, `X38W`) | 94 | 0 |
+| Python `PyO3` (`yamlprims`)\* | 277 | 27 | 2 (`JEF9/02`, `L24T/01`) | 2 (`2JQS`, `X38W`) | 94 | 0 |
+
+\* TypeScript WASM and Python `PyO3` wrap the Rust core (`crates/yamlprims`) and are not independent parser engines. See [docs/yaml-test-suite.md](docs/yaml-test-suite.md) for details of the four listed cases and reproduction steps.
 
 ## Reading, writing and canonical JSON
 

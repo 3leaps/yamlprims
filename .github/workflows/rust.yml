@@ -9,6 +9,8 @@ jobs:
     name: core (${{ matrix.toolchain }}, ${{ matrix.profile }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      GOTOOLCHAIN: go1.27.5
     strategy:
       fail-fast: false
       matrix:
@@ -33,12 +35,125 @@ jobs:
           cargo +"$TOOLCHAIN" build --locked -p yamlprims --example structcorpus "${flags[@]}"
       - name: Check and test pure-Go twin and differential parity
         run: |
+          go version
           make check-go
           make test-go
           make test-go-race
           make crosscheck
       - name: Check qualification failure propagation
         run: python3 -B -m unittest discover -s conformance -p 'test_*.py'
+  go-floor:
+    name: go floor (1.21)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GOTOOLCHAIN: go1.21.13
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check and test pure-Go twin on go.mod floor
+        run: |
+          go version
+          make check-go
+          make test-go
+  core-platforms:
+    name: core (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      GOTOOLCHAIN: go1.27.5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            platform: darwin-arm64
+          - runner: windows-2025
+            platform: windows-amd64
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772  # reviewed 2026-08-04 commit
+        with:
+          toolchain: "1.88.0"
+      - name: Test Rust core
+        run: |
+          cargo test --locked --workspace -- --test-threads=1
+          cargo build --locked -p yamlprims --example structcorpus
+      - name: Check and test pure-Go twin
+        run: |
+          go version
+          GOWORK=off CGO_ENABLED=0 go vet ./yaml/... ./cmd/...
+          GOWORK=off CGO_ENABLED=0 go test -count=1 -skip '^Fuzz' ./yaml/... ./cmd/...
+  core-platforms-arm64:
+    name: core (${{ matrix.platform }})
+    # Custom runners are available to same-repository changes only.
+    if: >-
+      github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      GOTOOLCHAIN: go1.27.5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest-arm64-s
+            platform: linux-arm64
+          - runner: windows-latest-arm64-s
+            platform: windows-arm64
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772  # reviewed 2026-08-04 commit
+        with:
+          toolchain: "1.88.0"
+      - name: Test Rust core
+        run: |
+          cargo test --locked --workspace -- --test-threads=1
+          cargo build --locked -p yamlprims --example structcorpus
+      - name: Check and test pure-Go twin
+        run: |
+          go version
+          GOWORK=off CGO_ENABLED=0 go vet ./yaml/... ./cmd/...
+          GOWORK=off CGO_ENABLED=0 go test -count=1 -skip '^Fuzz' ./yaml/... ./cmd/...
+  yaml-test-suite:
+    name: yaml-test-suite (data-2022-01-17)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GOTOOLCHAIN: go1.27.5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772  # reviewed 2026-08-04 commit
+        with:
+          toolchain: "1.88.0"
+      - name: Download and verify pinned yaml-test-suite archive
+        run: |
+          archive="${RUNNER_TEMP}/yaml-test-suite-6e6c296.tar.gz"
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+            --retry 3 --output "$archive" \
+            "https://github.com/yaml/yaml-test-suite/archive/6e6c296ae9c9d2d5c4134b4b64d01b29ac19ff6f.tar.gz"
+          echo "cc4a08f9ccc1cb2e66f32b3f1192bf1f07b3175682bbb715bf709bafa70322d4  $archive" | sha256sum --check
+          echo "YAML_TEST_SUITE_ARCHIVE=$archive" >> "$GITHUB_ENV"
+      - name: Run pinned yaml-test-suite against Rust and Go
+        run: |
+          go version
+          make yaml-test-suite
   fuzz-replay:
     name: fuzz seed replay
     runs-on: ubuntu-latest

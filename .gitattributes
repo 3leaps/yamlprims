@@ -6,3 +6,4 @@
 /crates/yamlprims/tests/fixtures/**/README.md text eol=lf
 /crates/yamlprims/tests/fixtures/**/*.py text eol=lf
 /conformance/pins/*.json -text
+/conformance/vectors/** -text
