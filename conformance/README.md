@@ -102,3 +102,8 @@ load, `plain` when `check_plain` is false). `make crosscheck` grades the Rust
 output against every expected column and requires a record for every
 YAML-source case; the Go, TypeScript and Python outputs must match Rust byte
 for byte.
+
+For pinned [`yaml-test-suite`](https://github.com/yaml/yaml-test-suite)
+(`data-2022-01-17`, `402` cases) coverage, known differences, and CI gating,
+see [`docs/yaml-test-suite.md`](../docs/yaml-test-suite.md) and
+[`pins/yaml-test-suite-2022-01-17.json`](pins/yaml-test-suite-2022-01-17.json).
