@@ -243,3 +243,13 @@ and features:
 - **Wall-clock CPU limits:** `Limits` bound input bytes, nesting depth, node
   counts, and owned memory, not execution time. Callers parsing untrusted input
   should still enforce an external timeout or worker deadline.
+
+Note on end-of-input block scalars (`v0.4.0+`): for literal and folded block
+scalars ending at end of input without a trailing line break (such as
+`yaml-test-suite` `JEF9/02` and `L24T/01`), `yamlprims` `v0.4.0` follows YAML
+1.2.2 productions [165]/[171] and matches `libyaml` (`0.2.5`), `PyYAML`
+(`6.0.5`), and `gopkg.in/yaml.v3` (`v3.0.1`), whereas `yaml-test-suite`
+(`data-2022-01-17`) `in.json` expects the trailing line feed that `yamlprims`
+`v0.3.x` produced. Callers migrating from the `libyaml` family get the same
+loaded value as before on these inputs; callers upgrading from `yamlprims`
+`v0.3.x` do not.
