@@ -1238,6 +1238,138 @@ export function newParser(src: BStr, nativeDepth: number): parser {
   return new parser(src, nativeDepth);
 }
 
+interface bomLine {
+  start: number;
+  after: number;
+  delta: number;
+  known: boolean;
+}
+
+const BOM_BYTES: BStr = "\xEF\xBB\xBF";
+
+// findBOMLines returns the lines of input (1-based, LF, CR and CRLF breaks)
+// that start with U+FEFF, or null if there are none.
+function findBOMLines(input: BStr): Map<number, bomLine> | null {
+  if (!input.includes(BOM_BYTES)) {
+    return null;
+  }
+  let out: Map<number, bomLine> | null = null;
+  let line = 1;
+  let start = 0;
+  for (;;) {
+    if (input.startsWith(BOM_BYTES, start)) {
+      let after = start;
+      while (input.startsWith(BOM_BYTES, after)) {
+        after += BOM_BYTES.length;
+      }
+      if (out === null) {
+        out = new Map<number, bomLine>();
+      }
+      out.set(line, { start, after, delta: 0, known: false });
+    }
+    let idx = -1;
+    for (let i = start; i < input.length; i++) {
+      const c = input.charCodeAt(i);
+      if (c === 0x0a || c === 0x0d) {
+        idx = i;
+        break;
+      }
+    }
+    if (idx < 0) {
+      return out;
+    }
+    let next = idx + 1;
+    if (input.charCodeAt(idx) === 0x0d && next < input.length && input.charCodeAt(next) === 0x0a) {
+      next++;
+    }
+    line++;
+    start = next;
+  }
+}
+
+// utf8RuneCount counts UTF-8 scalar values in a valid UTF-8 byte string slice.
+function utf8RuneCount(input: BStr, start: number, end: number): number {
+  let count = 0;
+  for (let i = start; i < end; i++) {
+    if ((input.charCodeAt(i) & 0xc0) !== 0x80) {
+      count++;
+    }
+  }
+  return count;
+}
+
+// blockScalarEOFLineFeed reports whether the scanner appended a line feed
+// that is not in the source to a block scalar ending at end of input.
+function blockScalarEOFLineFeed(input: BStr, raw: rawSpan, value: BStr): boolean {
+  if (input.length === 0 || value.length === 0 || value.charCodeAt(value.length - 1) !== 0x0a) {
+    return false;
+  }
+  if (!raw.end.hasByteOffset || raw.end.byteOffset !== input.length || !raw.start.hasByteOffset) {
+    return false;
+  }
+  const last = input.charCodeAt(input.length - 1);
+  if (last === 0x0a || last === 0x0d) {
+    return false;
+  }
+  let lineStart = 0;
+  for (let i = input.length - 1; i >= 0; i--) {
+    const c = input.charCodeAt(i);
+    if (c === 0x0a || c === 0x0d) {
+      lineStart = i + 1;
+      break;
+    }
+  }
+  for (let i = lineStart; i < input.length; i++) {
+    const c = input.charCodeAt(i);
+    if (c !== 0x20 && c !== 0x09) {
+      return true;
+    }
+  }
+  let breaks = 0;
+  for (let i = raw.start.byteOffset; i < input.length; i++) {
+    const c = input.charCodeAt(i);
+    if (c === 0x0a) {
+      breaks++;
+    } else if (c === 0x0d) {
+      breaks++;
+      if (i + 1 < input.length && input.charCodeAt(i + 1) === 0x0a) {
+        i++;
+      }
+    }
+  }
+  if (breaks === 1 && value === "\n") {
+    return true;
+  }
+  let restIdx = 0;
+  while (restIdx < value.length && value.charCodeAt(restIdx) === 0x0a) {
+    restIdx++;
+  }
+  if (restIdx === value.length) {
+    return false;
+  }
+  let first = 0;
+  for (let i = raw.start.byteOffset - 1; i >= 0; i--) {
+    const c = input.charCodeAt(i);
+    if (c === 0x0a || c === 0x0d) {
+      first = i + 1;
+      break;
+    }
+  }
+  let inputLead = 0;
+  while (first + inputLead < input.length && input.charCodeAt(first + inputLead) === 0x20) {
+    inputLead++;
+  }
+  let restLead = 0;
+  while (restIdx + restLead < value.length && value.charCodeAt(restIdx + restLead) === 0x20) {
+    restLead++;
+  }
+  const n = inputLead - restLead;
+  if (n < 0) {
+    return false;
+  }
+  return input.length - lineStart > n;
+}
+
 // Engine wraps the YAML 1.2.2 event parser with original-byte coordinate
 // translation and the bounded source-validation pass (spec §7.1, §7.2).
 export class Engine {
@@ -1246,6 +1378,7 @@ export class Engine {
   bom: number;
   maxDepth: number;
   nativeDepth: number;
+  bomLines: Map<number, bomLine> | null;
 
   constructor(p: parser, input: BStr, bom: number, maxDepth: number, nativeDepth: number) {
     this.parser = p;
@@ -1253,6 +1386,7 @@ export class Engine {
     this.bom = bom;
     this.maxDepth = maxDepth;
     this.nativeDepth = nativeDepth;
+    this.bomLines = findBOMLines(input);
   }
 
   // SyntaxPass executes the bounded source-validation pass (spec §7.1 phase 4),
@@ -1359,6 +1493,13 @@ export class Engine {
     if (err !== null) {
       return [new Event(), new EventSpan(), false, err];
     }
+    if (
+      ev.Kind === EventKind.EventScalar &&
+      (ev.ScalarStyle === ScalarStyle.ScalarStyleLiteral || ev.ScalarStyle === ScalarStyle.ScalarStyleFolded) &&
+      blockScalarEOFLineFeed(this.input, raw, ev.Value)
+    ) {
+      ev.Value = ev.Value.slice(0, ev.Value.length - 1);
+    }
     return [ev, span, true, null];
   }
 
@@ -1366,11 +1507,22 @@ export class Engine {
     if (!m.hasByteOffset) {
       return [new Location(), newInternalError("parser emitted a marker without a byte offset on slice input")];
     }
+    let column = m.col + 1;
+    if (this.bomLines !== null) {
+      const bl = this.bomLines.get(m.line);
+      if (bl !== undefined && m.byteOffset >= bl.after) {
+        if (!bl.known) {
+          bl.delta = utf8RuneCount(this.input, bl.start, m.byteOffset) + 1 - column;
+          bl.known = true;
+        }
+        column += bl.delta;
+      }
+    }
     return [
       new Location({
         ByteOffset: m.byteOffset + this.bom,
         Line: m.line,
-        Column: m.col + 1,
+        Column: column,
       }),
       null,
     ];
