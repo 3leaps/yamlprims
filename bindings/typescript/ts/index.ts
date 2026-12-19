@@ -1,25 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-import { WASM_BASE64 } from "./wasm.js";
+import { loadStreamNative, type BuildHost, type KeyMap } from "./core/build.js";
+import { emitAllNative, type EmitHost } from "./core/emit.js";
+import { encodeIjsonNative, type IjsonHost } from "./core/ijson.js";
+import { lintYaml11Native } from "./core/lint.js";
 
-function wasmBytes(): Uint8Array {
-  const g = globalThis as { atob?: (s: string) => string };
-  if (typeof g.atob !== "function") {
-    throw new Error("yamlprims: atob is unavailable");
-  }
-  const raw = g.atob(WASM_BASE64);
-  const out = new Uint8Array(raw.length);
-  for (let i = 0; i < raw.length; i++) {
-    out[i] = raw.charCodeAt(i);
-  }
-  return out;
-}
-
-export const ABI_VERSION = 1;
-export const MAX_OPTIONS_BYTES = 64 * 1024;
-export const MAX_WASM_INPUT_CEILING = 64 * 1024 * 1024;
-export const MAX_WASM_MEMORY_BYTES = 128 * 1024 * 1024;
-export const MAX_WASM_MEMORY_PAGES = 2048;
-export const WASM_HIGH_WATER_RECYCLE_BYTES = 16 * 1024 * 1024;
 export const MAX_SAFE_METADATA_INT = 9_007_199_254_740_991; // 2^53 - 1
 export const DEFAULT_IJSON_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 export const DEFAULT_EMIT_MAX_TAG_BYTES = 1_024;
@@ -882,87 +866,8 @@ export function validateEmitOptions(options?: EmitOptionsInput): EmitOptions {
   return { compatQuoting, limits };
 }
 
-function serializeWasmEmitOptions(opts: EmitOptions): Uint8Array {
-  const l = opts.limits;
-  const json = `{"compat_quoting":"${opts.compatQuoting}","limits":{"max_depth":${clampU32(l.maxDepth)},"max_nodes":${clampU32(l.maxNodes)},"max_scalar_bytes":${clampU32(l.maxScalarBytes)},"max_key_bytes":${clampU32(l.maxKeyBytes)},"max_mapping_entries":${clampU32(l.maxMappingEntries)},"max_tag_bytes":${clampU32(l.maxTagBytes)},"max_documents":${clampU32(l.maxDocuments)},"max_output_bytes":${clampU32(l.maxOutputBytes)}}}`;
-  return encoder.encode(json);
-}
-
-function isDefaultOptions(opts: Options): boolean {
-  const def = defaultOptions();
-  return (
-    opts.mergeKeys === def.mergeKeys &&
-    opts.unknownTags === def.unknownTags &&
-    opts.limits.maxInputBytes === def.limits.maxInputBytes &&
-    opts.limits.maxDepth === def.limits.maxDepth &&
-    opts.limits.maxNodes === def.limits.maxNodes &&
-    opts.limits.maxExpandedNodes === def.limits.maxExpandedNodes &&
-    opts.limits.maxAliasEvents === def.limits.maxAliasEvents &&
-    opts.limits.maxOwnedBytes === def.limits.maxOwnedBytes &&
-    opts.limits.maxScalarBytes === def.limits.maxScalarBytes &&
-    opts.limits.maxKeyBytes === def.limits.maxKeyBytes &&
-    opts.limits.maxMappingEntries === def.limits.maxMappingEntries &&
-    opts.limits.maxDocuments === def.limits.maxDocuments &&
-    opts.limits.maxOutputBytes === def.limits.maxOutputBytes &&
-    opts.limits.maxWarnings === def.limits.maxWarnings
-  );
-}
-
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
-
-function clampU32(n: number): number {
-  return n > 0xffffffff ? 0xffffffff : n;
-}
-
-function serializeWasmOptions(opts: Options, alwaysSerialize = false): Uint8Array {
-  if (!alwaysSerialize && isDefaultOptions(opts)) {
-    return new Uint8Array(0);
-  }
-  const l = opts.limits;
-  const json = `{"merge_keys":"${opts.mergeKeys}","unknown_tags":"${opts.unknownTags}","limits":{"max_input_bytes":${clampU32(l.maxInputBytes)},"max_depth":${clampU32(l.maxDepth)},"max_nodes":${clampU32(l.maxNodes)},"max_expanded_nodes":${clampU32(l.maxExpandedNodes)},"max_alias_events":${clampU32(l.maxAliasEvents)},"max_owned_bytes":${clampU32(l.maxOwnedBytes)},"max_scalar_bytes":${clampU32(l.maxScalarBytes)},"max_key_bytes":${clampU32(l.maxKeyBytes)},"max_mapping_entries":${clampU32(l.maxMappingEntries)},"max_documents":${clampU32(l.maxDocuments)},"max_output_bytes":${clampU32(l.maxOutputBytes)},"max_warnings":${clampU32(l.maxWarnings)}}}`;
-  return encoder.encode(json);
-}
-
-// ---- WASM lifecycle and trap recovery ------------------------------------
-
-interface WasmExports {
-  memory: WebAssembly.Memory;
-  abi_version: () => number;
-  options_reserve: (len: number) => number;
-  input_reserve: (len: number, maxInputBytes: number) => number;
-  load_wire: (inputLen: number, optionsLen: number, singleDoc: number) => number;
-  load_plain: (inputLen: number, optionsLen: number) => number;
-  load_ijson: (inputLen: number, optionsLen: number) => number;
-  emit_wire: (inputLen: number, optionsLen: number) => number;
-  lint_wire: (inputLen: number, optionsLen: number) => number;
-  encode_lint_wire: (inputLen: number, optionsLen: number) => number;
-  output_ptr: () => number;
-  output_len: () => number;
-  release: () => void;
-}
-
-const wasmModule = new WebAssembly.Module(wasmBytes());
-let activeInstance: { inst: WebAssembly.Instance; exports: WasmExports } | null = null;
-let instanceBusy = false;
-let instanceTrapped = false;
-let releaseCallCount = 0;
-let recreateCount = 0;
-
-function getWasmExports(): WasmExports {
-  if (activeInstance === null || instanceTrapped) {
-    const inst = new WebAssembly.Instance(wasmModule, {});
-    const exports = inst.exports as unknown as WasmExports;
-    const ver = exports.abi_version() >>> 0;
-    if (ver !== ABI_VERSION) {
-      throw notSourceError("internal", {}, `unexpected WASM abi_version: ${ver}`);
-    }
-    activeInstance = { inst, exports };
-    instanceTrapped = false;
-    recreateCount += 1;
-  }
-  return activeInstance.exports;
-}
 
 function assertWellFormedUnicode(s: string, label: string): void {
   if (typeof s !== "string") {
@@ -1002,234 +907,6 @@ function toInputBytes(input: string | Uint8Array): Uint8Array {
     return input;
   }
   throw new TypeError("input must be a string or Uint8Array");
-}
-
-function decodeFallbackStatus2(bytes: Uint8Array, defaultMaxOutput: number): YamlprimsError {
-  try {
-    const text = decoder.decode(bytes);
-    const parsed = JSON.parse(text) as {
-      kind?: string;
-      configured?: number;
-      message?: string;
-    };
-    if (parsed.kind === "output_limit_exceeded") {
-      const configured =
-        typeof parsed.configured === "number" && Number.isSafeInteger(parsed.configured)
-          ? parsed.configured
-          : defaultMaxOutput;
-      return notSourceError(
-        "output_limit_exceeded",
-        { configured },
-        parsed.message ?? `encoded output exceeds max_output_bytes (${configured})`,
-      );
-    }
-    return notSourceError("internal", {}, parsed.message ?? "WASM internal error");
-  } catch {
-    return notSourceError("internal", {}, "WASM status 2 fallback error");
-  }
-}
-
-function runWasmLoad(
-  inputBytes: Uint8Array,
-  opts: Options,
-  mode: "wire-single" | "wire-all" | "plain" | "ijson" | "lint" | "encode-lint",
-  simulateTrap = false,
-): { status: number; output: Uint8Array } {
-  if (instanceBusy) {
-    throw notSourceError("internal", {}, "reentrant WASM execution is forbidden");
-  }
-  const wasmOpts =
-    mode === "encode-lint" && opts.limits.maxInputBytes < MAX_WASM_INPUT_CEILING
-      ? {
-          ...opts,
-          limits: { ...opts.limits, maxInputBytes: MAX_WASM_INPUT_CEILING },
-        }
-      : opts;
-  const optsBytes = serializeWasmOptions(wasmOpts, mode === "ijson" || mode === "encode-lint");
-  const exports = getWasmExports();
-  instanceBusy = true;
-  let localTrapped = false;
-  try {
-    const optPtr = exports.options_reserve(optsBytes.byteLength) >>> 0;
-    if (optPtr === 0) {
-      if (optsBytes.byteLength > MAX_OPTIONS_BYTES) {
-        throw invalidOptionsError("options payload exceeds WASM options limit");
-      }
-      activeInstance = null;
-      throw notSourceError("internal", {}, "WASM options reservation failed (linear memory ceiling exceeded)");
-    }
-    if (optsBytes.byteLength > 0) {
-      new Uint8Array(exports.memory.buffer, optPtr, optsBytes.byteLength).set(optsBytes);
-    }
-
-    const wasmMaxInput = clampU32(wasmOpts.limits.maxInputBytes);
-    const inPtr = exports.input_reserve(inputBytes.byteLength, wasmMaxInput) >>> 0;
-    if (inPtr === 0) {
-      if (inputBytes.byteLength > wasmOpts.limits.maxInputBytes) {
-        throw new YamlprimsError({
-          kind: "limit_exceeded",
-          detail: { limit: "max_input_bytes", configured: wasmOpts.limits.maxInputBytes },
-          site: { source: { byteOffset: 0, utf16Offset: 0, line: 1, column: 1 } },
-          message: `max_input_bytes (${wasmOpts.limits.maxInputBytes}) exceeded`,
-        });
-      }
-      if (inputBytes.byteLength > MAX_WASM_INPUT_CEILING) {
-        throw new YamlprimsError({
-          kind: "limit_exceeded",
-          detail: { limit: "max_input_bytes", configured: MAX_WASM_INPUT_CEILING },
-          site: { source: { byteOffset: 0, utf16Offset: 0, line: 1, column: 1 } },
-          message: `max_input_bytes (${MAX_WASM_INPUT_CEILING}) exceeded`,
-        });
-      }
-      activeInstance = null;
-      throw notSourceError("internal", {}, "WASM input reservation failed (linear memory ceiling exceeded)");
-    }
-    if (inputBytes.byteLength > 0) {
-      new Uint8Array(exports.memory.buffer, inPtr, inputBytes.byteLength).set(inputBytes);
-    }
-
-    if (simulateTrap) {
-      throw new WebAssembly.RuntimeError("simulated unreachable trap");
-    }
-
-    const status =
-      mode === "plain"
-        ? exports.load_plain(inputBytes.byteLength, optsBytes.byteLength) >>> 0
-        : mode === "ijson"
-          ? exports.load_ijson(inputBytes.byteLength, optsBytes.byteLength) >>> 0
-          : mode === "lint"
-            ? exports.lint_wire(inputBytes.byteLength, optsBytes.byteLength) >>> 0
-            : mode === "encode-lint"
-              ? exports.encode_lint_wire(inputBytes.byteLength, optsBytes.byteLength) >>> 0
-              : exports.load_wire(
-                  inputBytes.byteLength,
-                  optsBytes.byteLength,
-                  mode === "wire-single" ? 1 : 0,
-                ) >>> 0;
-    const outPtr = exports.output_ptr() >>> 0;
-    const outLen = exports.output_len() >>> 0;
-    const output = new Uint8Array(exports.memory.buffer, outPtr, outLen).slice();
-    return { status, output };
-  } catch (err) {
-    if (err instanceof WebAssembly.RuntimeError) {
-      localTrapped = true;
-      instanceTrapped = true;
-      activeInstance = null;
-      throw notSourceError("internal", {}, `WASM runtime trap: ${err.message}`);
-    }
-    throw err;
-  } finally {
-    instanceBusy = false;
-    // Never call release() when the instance trapped: discard and recreate directly.
-    if (!localTrapped && !instanceTrapped && activeInstance !== null) {
-      exports.release();
-      releaseCallCount += 1;
-      if (exports.memory.buffer.byteLength > WASM_HIGH_WATER_RECYCLE_BYTES) {
-        activeInstance = null;
-      }
-    }
-  }
-}
-
-function runWasmEmit(
-  wireBytes: Uint8Array,
-  opts: EmitOptions,
-): { status: number; output: Uint8Array } {
-  if (instanceBusy) {
-    throw notSourceError("internal", {}, "reentrant WASM execution is forbidden");
-  }
-  const optsBytes = serializeWasmEmitOptions(opts);
-  const exports = getWasmExports();
-  instanceBusy = true;
-  let localTrapped = false;
-  try {
-    const optPtr = exports.options_reserve(optsBytes.byteLength) >>> 0;
-    if (optPtr === 0) {
-      if (optsBytes.byteLength > MAX_OPTIONS_BYTES) {
-        throw invalidOptionsError("emit options payload exceeds WASM options limit");
-      }
-      activeInstance = null;
-      throw notSourceError("internal", {}, "WASM options reservation failed (linear memory ceiling exceeded)");
-    }
-    if (optsBytes.byteLength > 0) {
-      new Uint8Array(exports.memory.buffer, optPtr, optsBytes.byteLength).set(optsBytes);
-    }
-
-    const inPtr = exports.input_reserve(wireBytes.byteLength, MAX_WASM_INPUT_CEILING) >>> 0;
-    if (inPtr === 0) {
-      if (wireBytes.byteLength > MAX_WASM_INPUT_CEILING) {
-        throw notSourceError(
-          "limit_exceeded",
-          { limit: "max_input_bytes", configured: MAX_WASM_INPUT_CEILING },
-          `WASM emission wire envelope exceeds ${MAX_WASM_INPUT_CEILING} bytes`,
-        );
-      }
-      activeInstance = null;
-      throw notSourceError("internal", {}, "WASM input reservation failed (linear memory ceiling exceeded)");
-    }
-    if (wireBytes.byteLength > 0) {
-      new Uint8Array(exports.memory.buffer, inPtr, wireBytes.byteLength).set(wireBytes);
-    }
-
-    const status = exports.emit_wire(wireBytes.byteLength, optsBytes.byteLength) >>> 0;
-    const outPtr = exports.output_ptr() >>> 0;
-    const outLen = exports.output_len() >>> 0;
-    const output = new Uint8Array(exports.memory.buffer, outPtr, outLen).slice();
-    return { status, output };
-  } catch (err) {
-    if (err instanceof WebAssembly.RuntimeError) {
-      localTrapped = true;
-      instanceTrapped = true;
-      activeInstance = null;
-      throw notSourceError("internal", {}, `WASM runtime trap: ${err.message}`);
-    }
-    throw err;
-  } finally {
-    instanceBusy = false;
-    if (!localTrapped && !instanceTrapped && activeInstance !== null) {
-      exports.release();
-      releaseCallCount += 1;
-      if (exports.memory.buffer.byteLength > WASM_HIGH_WATER_RECYCLE_BYTES) {
-        activeInstance = null;
-      }
-    }
-  }
-}
-
-function createWasmTestHarness(): {
-  module: WebAssembly.Module;
-  createRawInstance: () => WasmExports;
-  getActiveMemory: () => WebAssembly.Memory;
-  simulateTrapOnLoad: (input: string) => void;
-  runWithBusyInstance: (fn: () => void) => void;
-  stats: () => { releaseCallCount: number; recreateCount: number; instanceTrapped: boolean };
-} {
-  return {
-    module: wasmModule,
-    createRawInstance: () => {
-      const inst = new WebAssembly.Instance(wasmModule, {});
-      return inst.exports as unknown as WasmExports;
-    },
-    getActiveMemory: () => getWasmExports().memory,
-    simulateTrapOnLoad: (input: string) => {
-      const opts = defaultOptions();
-      runWasmLoad(toInputBytes(input), opts, "wire-single", true);
-    },
-    runWithBusyInstance: (fn: () => void) => {
-      const prev = instanceBusy;
-      instanceBusy = true;
-      try {
-        fn();
-      } finally {
-        instanceBusy = prev;
-      }
-    },
-    stats: () => ({
-      releaseCallCount,
-      recreateCount,
-      instanceTrapped,
-    }),
-  };
 }
 
 // ---- Single-pass O(N) UTF-16 offset index --------------------------------
@@ -1873,19 +1550,37 @@ class KeyIndex {
   private readonly buckets = new Map<bigint, Node[]>();
 
   checkAndInsert(key: Node): boolean {
+    return this.insertReturningExisting(key) === null;
+  }
+
+  contains(key: Node): boolean {
+    const h = keyHash(key);
+    const bucket = this.buckets.get(h);
+    if (bucket === undefined) {
+      return false;
+    }
+    for (const existing of bucket) {
+      if (keyEq(existing, key)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  insertReturningExisting(key: Node): Node | null {
     const h = keyHash(key);
     const bucket = this.buckets.get(h);
     if (bucket === undefined) {
       this.buckets.set(h, [key]);
-      return true;
+      return null;
     }
     for (const existing of bucket) {
       if (keyEq(existing, key)) {
-        return false;
+        return existing;
       }
     }
     bucket.push(key);
-    return true;
+    return null;
   }
 }
 
@@ -4333,37 +4028,52 @@ function widenBridgeOptions(opts: Options, payloadByteLen: number): Options {
   };
 }
 
+const nativeBuildHost: BuildHost = {
+  makeError(init) {
+    return new YamlprimsError(init);
+  },
+  floatToBits,
+  containsNan,
+  createKeyMap(): KeyMap {
+    const idx = new KeyIndex();
+    return {
+      contains: (k) => idx.contains(k),
+      insert: (k) => idx.insertReturningExisting(k),
+    };
+  },
+  createUtf16Lookup(bytes: Uint8Array, limitByteOffset?: number) {
+    const u16 = new Utf16Index(bytes, limitByteOffset);
+    return (byteOffset: number) => u16.utf16At(byteOffset);
+  },
+};
+
+const nativeIjsonHost: IjsonHost = {
+  makeError(init) {
+    return new YamlprimsError(init);
+  },
+};
+
+const nativeEmitHost: EmitHost = {
+  makeError(init) {
+    return new YamlprimsError(init);
+  },
+  isValidNonCoreTagUri,
+};
+
 export function loadAll(input: string | Uint8Array, options?: OptionsInput): Document[] {
   const opts = validateOptions(options);
   const inputBytes = toInputBytes(input);
-  const { status, output } = runWasmLoad(inputBytes, opts, "wire-all");
-  if (status === 2) {
-    throw decodeFallbackStatus2(output, opts.limits.maxOutputBytes);
-  }
-  const wireText = decoder.decode(output);
-  const decoded = decodeWire(wireText, widenBridgeOptions(opts, output.byteLength), inputBytes);
-  if (decoded.kind === "error") {
-    throw decoded.error;
-  }
-  return decoded.documents;
+  return loadStreamNative(inputBytes, opts, false, true, nativeBuildHost);
 }
 
 export function load(input: string | Uint8Array, options?: OptionsInput): Document {
   const opts = validateOptions(options);
   const inputBytes = toInputBytes(input);
-  const { status, output } = runWasmLoad(inputBytes, opts, "wire-single");
-  if (status === 2) {
-    throw decodeFallbackStatus2(output, opts.limits.maxOutputBytes);
+  const docs = loadStreamNative(inputBytes, opts, true, true, nativeBuildHost);
+  if (docs.length !== 1) {
+    throw notSourceError("internal", {}, "expected single document from load");
   }
-  const wireText = decoder.decode(output);
-  const decoded = decodeWire(wireText, widenBridgeOptions(opts, output.byteLength), inputBytes);
-  if (decoded.kind === "error") {
-    throw decoded.error;
-  }
-  if (decoded.documents.length !== 1) {
-    throw notSourceError("internal", {}, "expected single document from load_wire");
-  }
-  return decoded.documents[0]!;
+  return docs[0]!;
 }
 
 export function loadBytes(input: Uint8Array, options?: OptionsInput): Document {
@@ -4383,19 +4093,11 @@ export function loadAllBytes(input: Uint8Array, options?: OptionsInput): Documen
 export function loadPlain(input: string | Uint8Array, options?: OptionsInput): string {
   const opts = validateOptions(options);
   const inputBytes = toInputBytes(input);
-  const { status, output } = runWasmLoad(inputBytes, opts, "plain");
-  if (status === 2) {
-    throw decodeFallbackStatus2(output, opts.limits.maxOutputBytes);
+  const docs = loadStreamNative(inputBytes, opts, true, true, nativeBuildHost);
+  if (docs.length !== 1) {
+    throw notSourceError("internal", {}, "expected single document from loadPlain");
   }
-  const text = decoder.decode(output);
-  if (status === 1) {
-    const decoded = decodeWire(text, widenBridgeOptions(opts, output.byteLength), inputBytes);
-    if (decoded.kind === "error") {
-      throw decoded.error;
-    }
-    throw notSourceError("internal", {}, "expected error envelope from load_plain status 1");
-  }
-  return text;
+  return encodePlain(docs[0]!, opts);
 }
 
 function toIjsonInputBytes(input: string | Uint8Array): Uint8Array {
@@ -4422,20 +4124,16 @@ function toIjsonInputBytes(input: string | Uint8Array): Uint8Array {
 
 export function loadIjson(input: string | Uint8Array, options?: OptionsInput): string {
   const opts = validateIjsonOptions(options);
+  if (opts.mergeKeys === "as_key" || opts.mergeKeys === "as-key") {
+    throw invalidOptionsError("MergeKeys::AsKey is not permitted in RFC 7493 I-JSON projection");
+  }
+  const effOpts: Options = { ...opts, unknownTags: "reject" };
   const inputBytes = toIjsonInputBytes(input);
-  const { status, output } = runWasmLoad(inputBytes, opts, "ijson");
-  if (status === 2) {
-    throw decodeFallbackStatus2(output, opts.limits.maxOutputBytes);
+  const docs = loadStreamNative(inputBytes, effOpts, true, false, nativeBuildHost);
+  if (docs.length !== 1) {
+    throw notSourceError("internal", {}, "expected single document from loadIjson");
   }
-  const text = decoder.decode(output);
-  if (status === 1) {
-    const decoded = decodeWire(text, widenBridgeOptions(opts, output.byteLength), inputBytes);
-    if (decoded.kind === "error") {
-      throw decoded.error;
-    }
-    throw notSourceError("internal", {}, "expected error envelope from load_ijson status 1");
-  }
-  return text;
+  return encodeIjsonNative(docs[0]!.root, effOpts, nativeIjsonHost);
 }
 
 const VALID_LINT_CODES: ReadonlySet<string> = new Set([
@@ -4551,20 +4249,7 @@ function decodeLintEnvelope(
 export function lintYaml11(input: string | Uint8Array, options?: OptionsInput): LintResult {
   const opts = validateOptions(options);
   const inputBytes = toInputBytes(input);
-  const { status, output } = runWasmLoad(inputBytes, opts, "lint");
-  if (status === 2) {
-    throw decodeFallbackStatus2(output, opts.limits.maxOutputBytes);
-  }
-  const text = decoder.decode(output);
-  const bridgeOpts = widenBridgeOptions(opts, output.byteLength);
-  if (status === 1) {
-    const decoded = decodeWire(text, bridgeOpts, inputBytes);
-    if (decoded.kind === "error") {
-      throw decoded.error;
-    }
-    throw notSourceError("internal", {}, "expected error envelope from lint_wire status 1");
-  }
-  return decodeLintEnvelope(text, bridgeOpts, inputBytes);
+  return lintYaml11Native(inputBytes, opts, nativeBuildHost);
 }
 
 function isSafeMetaInt(n: unknown): n is number {
@@ -4674,7 +4359,7 @@ export function encodeLint(result: LintResult, options?: OptionsInput): string {
     validateUtf8Str(d.message);
   }
 
-  const w = new BoundedWriter(MAX_WASM_INPUT_CEILING);
+  const w = new BoundedWriter(opts.limits.maxOutputBytes);
   const pathOpts: Options = {
     mergeKeys: opts.mergeKeys,
     unknownTags: opts.unknownTags,
@@ -4726,21 +4411,7 @@ export function encodeLint(result: LintResult, options?: OptionsInput): string {
     w.pushRaw("}");
   }
   w.pushRaw("]}");
-  const wireBytes = encoder.encode(w.finish());
-
-  const { status, output } = runWasmLoad(wireBytes, opts, "encode-lint");
-  if (status === 2) {
-    throw decodeFallbackStatus2(output, opts.limits.maxOutputBytes);
-  }
-  const text = decoder.decode(output);
-  if (status === 1) {
-    const decoded = decodeWire(text, widenBridgeOptions(opts, output.byteLength));
-    if (decoded.kind === "error") {
-      throw decoded.error;
-    }
-    throw notSourceError("internal", {}, "expected error envelope from encode_lint_wire status 1");
-  }
-  return text;
+  return w.finish();
 }
 
 // ---- Host emission & fromPlain (`spec-v1.5 §10.2`, `§11.3`, `§11.5`) -----
@@ -5705,83 +5376,8 @@ export function dumpAll(documents: readonly unknown[], options?: EmitOptionsInpu
       `encoded output exceeds max_output_bytes (${opts.limits.maxOutputBytes})`,
     );
   }
-  if (state.ownedBytes > BigInt(MAX_WASM_INPUT_CEILING)) {
-    throw notSourceError(
-      "limit_exceeded",
-      { limit: "max_owned_bytes", configured: MAX_WASM_INPUT_CEILING },
-      `WASM emission logical owned weight exceeds ${MAX_WASM_INPUT_CEILING} bytes`,
-    );
-  }
 
-  const w = new BoundedWriter(MAX_WASM_INPUT_CEILING);
-  const encSt: EncodeState = {
-    opts: {
-      mergeKeys: "reject",
-      unknownTags: "preserve",
-      limits: {
-        ...defaultLimits(),
-        maxDepth: opts.limits.maxDepth,
-        maxNodes: opts.limits.maxNodes,
-        maxMappingEntries: opts.limits.maxMappingEntries,
-        maxDocuments: opts.limits.maxDocuments,
-        maxOutputBytes: MAX_WASM_INPUT_CEILING,
-      },
-    },
-    nodesRemaining: opts.limits.maxNodes,
-    activeAncestors: new Set<object>(),
-  };
-  let wireJson: string;
-  try {
-    w.pushRaw('{"format":"yamlprims-value","version":1,"documents":[');
-    for (let i = 0; i < cleanDocs.length; i++) {
-      if (i > 0) w.pushRaw(",");
-      const d = cleanDocs[i]!;
-      w.pushRaw('{"yaml_version":');
-      if (d.yamlVersion !== null) {
-        w.pushRaw(`[${d.yamlVersion[0]},${d.yamlVersion[1]}]`);
-      } else {
-        w.pushRaw("null");
-      }
-      w.pushRaw(d.explicitStart ? ',"explicit_start":true,"root":' : ',"explicit_start":false,"root":');
-      writeNode(w, d.root, false, encSt, 0);
-      w.pushRaw("}");
-    }
-    w.pushRaw("]}");
-    wireJson = w.finish();
-  } catch (err) {
-    if (err instanceof YamlprimsError && err.kind === "output_limit_exceeded") {
-      throw notSourceError(
-        "limit_exceeded",
-        { limit: "max_input_bytes", configured: MAX_WASM_INPUT_CEILING },
-        `WASM emission wire envelope exceeds ${MAX_WASM_INPUT_CEILING} bytes`,
-      );
-    }
-    throw err;
-  }
-
-  const wireBytes = encoder.encode(wireJson);
-  if (wireBytes.byteLength > MAX_WASM_INPUT_CEILING) {
-    throw notSourceError(
-      "limit_exceeded",
-      { limit: "max_input_bytes", configured: MAX_WASM_INPUT_CEILING },
-      `WASM emission wire envelope exceeds ${MAX_WASM_INPUT_CEILING} bytes`,
-    );
-  }
-
-  const { status, output } = runWasmEmit(wireBytes, opts);
-  if (status === 2) {
-    throw decodeFallbackStatus2(output, opts.limits.maxOutputBytes);
-  }
-  const text = decoder.decode(output);
-  if (status === 1) {
-    const errOpts = defaultOptions();
-    const decoded = decodeWire(text, widenBridgeOptions(errOpts, output.byteLength));
-    if (decoded.kind === "error") {
-      throw decoded.error;
-    }
-    throw notSourceError("internal", {}, "expected error envelope from emit_wire status 1");
-  }
-  return text;
+  return emitAllNative(cleanDocs, opts, nativeEmitHost);
 }
 
 export function dump(value: unknown, options?: EmitOptionsInput): string {
@@ -5805,12 +5401,3 @@ export function stringify(value: unknown, options?: EmitOptionsInput): string {
 export function stringifyAll(documents: readonly unknown[], options?: EmitOptionsInput): string {
   return dumpAll(documents, options);
 }
-
-// Internal-only hook for in-repo linear-memory and trap tests (not part of the
-// public TypeScript declarations or supported package surface).
-Object.defineProperty(load, Symbol.for("yamlprims.internal.wasmTestHarness"), {
-  value: createWasmTestHarness,
-  enumerable: false,
-  configurable: false,
-  writable: false,
-});
