@@ -1,6 +1,6 @@
 # Conformance checks
 
-The core baseline is tested against specification revision 1.5, the included
+The core baseline is tested against specification revision 1.9, the included
 synthetic truth/wire regressions and the exact structcorpus inventory of the
 signed `v0.1.0` release (tag object `d9d37e9d937041cebc41c31380dd02381f34dc23`,
 commit `d04cd325262717b2fcec1884536c6f72398e3b63`).

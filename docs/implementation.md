@@ -160,7 +160,7 @@ and ship as signed release assets for npm (`@3leaps/yamlprims`) and PyPI
 [ADR-0004](decisions/ADR-0004-profile-b-go-twin-and-wasm-pyo3-bindings.md),
 [ADR-0005](decisions/ADR-0005-data-layer-emitter-and-ijson-projection.md)).
 
-The working specification is at revision `1.6`; tagged specifications remain at
+The working specification is at revision `1.9`; tagged specifications remain at
 their immutable baselines. Historical draft-status prose inside those tags does
 not describe current package availability; this page and the repository README
 describe current implementation status.
