@@ -42,6 +42,8 @@ function makeWidenedOpts(opts) {
   };
 }
 
+const defaultWidened = makeWidenedOpts(defaultOptions());
+
 const input = readFileSync(0, "utf8");
 for (const line of input.split("\n")) {
   if (!line.trim()) continue;
@@ -49,11 +51,36 @@ for (const line of input.split("\n")) {
   const bytes = r.input_hex
     ? Uint8Array.from(Buffer.from(r.input_hex, "hex"))
     : new TextEncoder().encode(r.input ?? "");
-  const opts = validateOptions({
-    mergeKeys: r.merge ?? "reject",
-    unknownTags: r.unknown_tags ?? "preserve",
-    ...(r.limits ? { limits: r.limits } : {}),
-  });
+
+  let opts;
+  try {
+    opts = validateOptions({
+      mergeKeys: r.merge ?? "reject",
+      unknownTags: r.unknown_tags ?? "preserve",
+      ...(r.limits ? { limits: r.limits } : {}),
+    });
+  } catch (e) {
+    if (e instanceof YamlprimsError) {
+      const wire = encodeError(e, defaultWidened);
+      let roundtrip = "";
+      try {
+        const decoded = decodeWire(wire, defaultWidened);
+        roundtrip =
+          decoded.kind === "documents"
+            ? encode(decoded.documents, defaultWidened)
+            : encodeError(decoded.error, defaultWidened);
+      } catch (rtErr) {
+        if (rtErr instanceof YamlprimsError) roundtrip = encodeError(rtErr, defaultWidened);
+        else throw rtErr;
+      }
+      const plain = r.check_plain ? wire : "";
+      process.stdout.write(
+        JSON.stringify({ id: r.id, wire, roundtrip, plain, emit: "", ijson: wire, lint: wire }) + "\n",
+      );
+      continue;
+    }
+    throw e;
+  }
   const widened = makeWidenedOpts(opts);
 
   let wire = "";

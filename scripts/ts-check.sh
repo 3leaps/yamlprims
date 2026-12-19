@@ -176,5 +176,26 @@ if mismatches:
 print(f"ts-check: conformance vectors agree with Rust ({len(ts_lines)} cases)", file=sys.stderr)
 PY
 
+# Verify scripts/ts-crosscheck-driver.mjs handles a mixed invalid_options + valid
+# batch without aborting and emits structured error envelopes before continuing.
+printf '%s\n%s\n' \
+  '{"id":"bad_opt","input":"a: 1\n","single":true,"merge":"reject","unknown_tags":"preserve","check_plain":true,"limits":{"max_depth":0}}' \
+  '{"id":"ok_after","input":"a: 1\n","single":true,"merge":"reject","unknown_tags":"preserve","check_plain":true}' \
+  | node "${root}/scripts/ts-crosscheck-driver.mjs" > "${work}/driver-mixed.results"
+"${python}" -I - "${work}/driver-mixed.results" <<'PY'
+import json, pathlib, sys
+rows = [json.loads(l) for l in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines() if l.strip()]
+if len(rows) != 2 or rows[0]["id"] != "bad_opt" or rows[1]["id"] != "ok_after":
+    sys.exit(f"ts-check: mixed driver batch returned unexpected rows: {[r.get('id') for r in rows]}")
+for col in ("wire", "roundtrip", "plain", "ijson", "lint"):
+    env = json.loads(rows[0][col])
+    if env.get("error", {}).get("kind") != "invalid_options":
+        sys.exit(f"ts-check: bad_opt[{col}] expected invalid_options, got {env}")
+if rows[0]["emit"] != "":
+    sys.exit(f"ts-check: bad_opt[emit] expected empty, got {rows[0]['emit']!r}")
+if rows[1]["plain"] != '{"a":1}' or rows[1]["ijson"] != '{"a":1}' or rows[1]["emit"] != "a: 1\n":
+    sys.exit(f"ts-check: ok_after row corrupted: {rows[1]}")
+PY
+
 if [ -n "${TS_CHECK_KEEP:-}" ]; then cp "${tarball}" "${TS_CHECK_KEEP}/"; fi
 echo "[ok] ts-check"

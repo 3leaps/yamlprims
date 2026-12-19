@@ -1,6 +1,6 @@
 # yamlprims build specification
 
-Status: active implementation specification covering the shipped `Profile B` Rust (`crates/yamlprims`, `crates/yamlprims-cli`) and pure-Go twin (`yaml/`) cores, isolated TypeScript WASM (`bindings/typescript/`) and Python `PyO3/maturin` (`bindings/python/`) bindings, and the `yamlprims-cli` command-line contract (`spec-v1.6`). See [implementation status](implementation.md) for current coverage and [release notes](releases/) for published release anchors.
+Status: active implementation specification covering the shipped `Profile B` Rust (`crates/yamlprims`, `crates/yamlprims-cli`), pure-Go twin (`yaml/`), and native TypeScript (`bindings/typescript/`, [ADR-0006](decisions/ADR-0006-native-typescript-implementation.md)) implementations, the Python `PyO3/maturin` (`bindings/python/`) binding, and the `yamlprims-cli` command-line contract (`spec-v1.9`). See [implementation status](implementation.md) for current coverage and [release notes](releases/) for published release anchors.
 The [behavioral specification](spec/yamlprims-spec.md) defines semantics; this
 document defines package boundaries, implementation order and acceptance.
 
@@ -19,7 +19,7 @@ TypeScript binding (`bindings/typescript/`) and a standalone `PyO3/maturin`
 | `yamlprims` (Rust)       | `crates/yamlprims/`      | Owned model, event adapter, Core Schema resolution, budgets, closed `SyntaxKind`, Serde, emitter, I-JSON, YAML 1.1 lint, wire codecs | M1–M3 + M4 lint |
 | `yamlprims-cli` (Rust)   | `crates/yamlprims-cli/`  | Binary `yamlprims`; bounded file/stdin handling, `check` (`--lint-yaml11`), `dump` (`--plain`, `--ijson`), and `emit` | M1–M3 + M4 lint |
 | `yaml` (Go twin)         | `yaml/` (`go.mod`)       | Pure-Go twin (`github.com/3leaps/yamlprims/yaml`, `CGO_ENABLED=0`, stdlib-only); locked wire, emitter, I-JSON, and lint parity | M1–M3 + M4 lint |
-| `@3leaps/yamlprims` (TS) | `bindings/typescript/`   | Universal `wasm32-unknown-unknown` module (zero imports) and typed TypeScript host model             | M2–M3 + M4 lint |
+| `@3leaps/yamlprims` (TS) | `bindings/typescript/`   | Native TypeScript implementation (zero runtime deps, zero WASM, zero `eval`/Node imports) per ADR-0006 | M2–M3 + M4 lint |
 | `yamlprims` (Python)     | `bindings/python/`       | Standalone `PyO3/maturin` (`abi3-py310`, `#![forbid(unsafe_code)]`) binding (`CARGO_TARGET_DIR=target/python`) | M2–M3 + M4 lint |
 
 `yamlprims-cli` depends on `yamlprims`. `bindings/typescript` and `bindings/python`
