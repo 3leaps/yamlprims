@@ -136,7 +136,7 @@ git -C "$repo" worktree add --quiet --detach "$ci_checkout" "$tag"
 	CARGO_REGISTRIES_TESTREG_INDEX="$index" \
 	YAMLPRIMS_RELEASE_TAG="$tag" YAMLPRIMS_CRATES_REGISTRY=testreg YAMLPRIMS_CRATES_INDEX="$index" \
 	scripts/ci-crate-verify.sh yamlprims "$records" >"$fixture_dir/ci.out" 2>&1) || { cat "$fixture_dir/ci.out" >&2; exit 1; }
-git -C "$ci_checkout" status --porcelain --untracked-files=no | grep -q . && { echo 'error: CI step changed tracked files' >&2; exit 1; }
+[[ -n "$(git -C "$ci_checkout" status --porcelain --untracked-files=no)" ]] && { echo 'error: CI step changed tracked files' >&2; exit 1; }
 # The CI output is the uploaded artifact: exactly the package and its record,
 # which is the inventory the fetch step accepts.
 [[ "$(cd "$records" && find . -mindepth 1 -print | LC_ALL=C sort | tr '\n' ' ')" == "./yamlprims-$version.crate ./yamlprims.identity.json " ]] ||

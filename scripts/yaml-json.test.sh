@@ -50,7 +50,7 @@ refused() {
 # The real CLI passes both checkers and reports its version.
 accepted "$real"
 YAMLPRIMS_YAML_BIN="$real" perm || { cat "$scratch/out" >&2; exit 1; }
-YAMLPRIMS_YAML_BIN="$real" python3 -I -B "$root/scripts/yaml_json.py" version | grep -qE '^yamlprims [0-9]+\.[0-9]+\.[0-9]+$'
+grep -qE '^yamlprims [0-9]+\.[0-9]+\.[0-9]+$' <<< "$(YAMLPRIMS_YAML_BIN="$real" python3 -I -B "$root/scripts/yaml_json.py" version)"
 # A release binary without the version flag is named by its pinned release.
 [[ "$(YAMLPRIMS_YAML_BIN="$real" python3 -I -B "$root/scripts/yaml_json.py" version)" == \
 	"yamlprims $(sed -n 's/^release //p' "$root/config/yamlprims-cli.txt")" ]] || {
