@@ -30,14 +30,40 @@ def sha256_file(path: pathlib.Path) -> str:
     return h.hexdigest()
 
 
-def load_pin(pin_path: pathlib.Path) -> dict:
-    doc = json.loads(pin_path.read_text(encoding="utf-8"))
+def validate_pin(doc: dict, source: str = "pin") -> dict:
     if doc.get("schema_version") != "yaml-test-suite-pin/1":
-        raise ValueError(f"{pin_path}: unsupported schema_version {doc.get('schema_version')!r}")
+        raise ValueError(f"{source}: unsupported schema_version {doc.get('schema_version')!r}")
     for key in ("suite", "counts", "known_differences"):
         if key not in doc:
-            raise ValueError(f"{pin_path}: missing {key!r}")
+            raise ValueError(f"{source}: missing {key!r}")
+    if not isinstance(doc["known_differences"], list):
+        raise ValueError(f"{source}: known_differences must be a list")
+    for idx, entry in enumerate(doc["known_differences"]):
+        if not isinstance(entry, dict):
+            raise ValueError(f"{source}: known_differences[{idx}] must be an object")
+        cid = entry.get("case_id")
+        cat = entry.get("category")
+        if not isinstance(cid, str) or not cid:
+            raise ValueError(f"{source}: known_differences[{idx}] missing case_id")
+        if cat == "valid_refused":
+            kind = entry.get("expected_error_kind")
+            if not isinstance(kind, str) or not kind:
+                raise ValueError(
+                    f"{source}: known_differences[{idx}] ({cid}) missing expected_error_kind"
+                )
+        elif cat == "value_difference":
+            if "suite_value" not in entry or "yamlprims_value" not in entry:
+                raise ValueError(
+                    f"{source}: known_differences[{idx}] ({cid}) must define suite_value and yamlprims_value"
+                )
+        else:
+            raise ValueError(f"{source}: known_differences[{idx}] ({cid}) unknown category {cat!r}")
     return doc
+
+
+def load_pin(pin_path: pathlib.Path) -> dict:
+    doc = json.loads(pin_path.read_text(encoding="utf-8"))
+    return validate_pin(doc, str(pin_path))
 
 
 def load_cases_from_archive(archive_path: pathlib.Path, expected_sha256: str) -> dict[str, dict[str, bytes]]:
@@ -192,6 +218,7 @@ def grade_suite(
     pin: dict,
 ) -> tuple[dict, list[str]]:
     errors: list[str] = []
+    validate_pin(pin)
     counts = pin["counts"]
 
     valid_ids = [cid for cid, f in cases.items() if "error" not in f]

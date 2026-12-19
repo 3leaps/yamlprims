@@ -32,8 +32,8 @@ or refusal disappears.
 
 | Case | Category | Spec section | Direction and detail |
 | --- | --- | --- | --- |
-| `JEF9/02` | Valid accepted, different value | `spec-v1.9 §7.2` | Input `- |+\n   ` (no trailing LF): `yaml-test-suite` `in.json` expects `["\n"]` (the value `yamlprims` `v0.3.x` gave), while `yamlprims` `v0.4.0+` loads `[""]`, matching YAML 1.2.2 production [165] and reproduced `libyaml` `0.2.5`, `PyYAML` `6.0.5` (`SafeLoader`/`CSafeLoader`), and `gopkg.in/yaml.v3` `v3.0.1`. |
-| `L24T/01` | Valid accepted, different value | `spec-v1.9 §7.2` | Input `foo: |\n  x\n   ` (no trailing LF): `yaml-test-suite` `in.json` expects `{"foo": "x\n \n"}` (the value `yamlprims` `v0.3.x` gave), while `yamlprims` `v0.4.0+` loads `{"foo": "x\n "}`, matching YAML 1.2.2 production [171] and reproduced `libyaml` `0.2.5`, `PyYAML` `6.0.5` (`SafeLoader`/`CSafeLoader`), and `gopkg.in/yaml.v3` `v3.0.1`. |
+| `JEF9/02` | Valid accepted, different value | `spec-v1.9 §7.2` | Input `- \|+\n   ` (no trailing LF): `yaml-test-suite` `in.json` expects `["\n"]` (the value `yamlprims` `v0.3.x` gave), while `yamlprims` `v0.4.0+` loads `[""]`, matching YAML 1.2.2 production [165] and reproduced `libyaml` `0.2.5`, `PyYAML` `6.0.5` (`SafeLoader`/`CSafeLoader`), and `gopkg.in/yaml.v3` `v3.0.1`. |
+| `L24T/01` | Valid accepted, different value | `spec-v1.9 §7.2` | Input `foo: \|\n  x\n   ` (no trailing LF): `yaml-test-suite` `in.json` expects `{"foo": "x\n \n"}` (the value `yamlprims` `v0.3.x` gave), while `yamlprims` `v0.4.0+` loads `{"foo": "x\n "}`, matching YAML 1.2.2 production [171] and reproduced `libyaml` `0.2.5`, `PyYAML` `6.0.5` (`SafeLoader`/`CSafeLoader`), and `gopkg.in/yaml.v3` `v3.0.1`. |
 | `2JQS` | Valid refused | `spec-v1.9 §5.2` | Duplicate null mapping keys. Marked valid in `yaml-test-suite`; refused by `yamlprims` as `DuplicateKey`. |
 | `X38W` | Valid refused | `spec-v1.9 §5.2` | Duplicate complex mapping keys. Marked valid in `yaml-test-suite`; refused by `yamlprims` as `DuplicateKey`. |
 

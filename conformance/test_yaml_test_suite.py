@@ -175,6 +175,18 @@ class YamlTestSuiteGradingTest(unittest.TestCase):
         rec = json.loads(captured["payload"].strip())
         self.assertEqual(rec["merge"], "as-key")
 
+    def test_incomplete_pin_entries_rejected(self):
+        cases, pin, engines = _make_fixture()
+        pin_no_kind = copy.deepcopy(pin)
+        del pin_no_kind["known_differences"][1]["expected_error_kind"]
+        with self.assertRaisesRegex(ValueError, "missing expected_error_kind"):
+            yts.grade_suite(cases, engines, pin_no_kind)
+
+        pin_no_val = copy.deepcopy(pin)
+        del pin_no_val["known_differences"][0]["yamlprims_value"]
+        with self.assertRaisesRegex(ValueError, "must define suite_value and yamlprims_value"):
+            yts.grade_suite(cases, engines, pin_no_val)
+
 
 if __name__ == "__main__":
     unittest.main()
