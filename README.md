@@ -20,7 +20,7 @@ and remaining work.
 - **Memory-safe `Profile B` implementations and isolated M2 bindings ([ADR-0002](docs/decisions/ADR-0002-library-first-workspace.md), [ADR-0004](docs/decisions/ADR-0004-profile-b-go-twin-and-wasm-pyo3-bindings.md)):**
   - **Rust (`crates/yamlprims`, `crates/yamlprims-cli`):** `#![forbid(unsafe_code)]` library and thin CLI (`check`, `dump`, `emit`), backed by safe-Rust `granit-parser =2.0.0`.
   - **Go (`yaml/` in root `go.mod`, `github.com/3leaps/yamlprims/yaml`):** Pure-Go twin (`CGO_ENABLED=0`, standard library only, zero `cgo`) locked to the same `yamlprims-value/1` wire contract and `structcorpus` conformance pin.
-  - **TypeScript ([`bindings/typescript/`](bindings/typescript/README.md), `@3leaps/yamlprims`):** Isolated `wasm32-unknown-unknown` WebAssembly module with zero WASM imports and pre-copy linear-memory bounds (no native Node-API addons).
+  - **TypeScript ([`bindings/typescript/`](bindings/typescript/README.md), `@3leaps/yamlprims`):** Native TypeScript implementation ([ADR-0006](docs/decisions/ADR-0006-native-typescript-implementation.md)) with zero runtime dependencies, zero WebAssembly, zero `eval`/`Function`, and zero Node-only imports (runs under strict CSP and in edge worker runtimes).
   - **Python ([`bindings/python/`](bindings/python/README.md), `yamlprims`):** Standalone `PyO3/maturin` (`abi3-py310`, `#![forbid(unsafe_code)]` in crate, crossing CPython's C-extension ABI via `PyO3`) binding isolated from the root Cargo workspace.
 
 The Rust implementation uses `granit-parser` as its internal event source; the pure-Go twin implements its own standard-library scanner/parser and resolver against the applicable `yamlprims` specification semantics and [ADR-0004](docs/decisions/ADR-0004-profile-b-go-twin-and-wasm-pyo3-bindings.md). `yamlprims` owns the value, policy and error contract; it does not expose backend types or promise drop-in compatibility with YAML 1.1 or `unsafe-libyaml`-backed loaders. Runtime scope covers M1–M3 plus the M4 migration lint (`v0.3.0+`): loading and bounded reader/writer ergonomics, validation, typed `serde::Deserialize` / `serde::Serialize` and Go `Unmarshal` / `Marshal`, canonical `yamlprims-value/1` wire encoding and symmetric `decode_wire`, plain JSON projection (`encode_plain` / `to_plain`, plus `v0.3.0+` `parse` / `safe_load`), deterministic 2-space block-first Core YAML emission (`emit` / `Emit` / `dump`, plus `v0.3.0+` `stringify` / `safe_dump` with `CompatQuoting::Yaml11Safe` default), strict RFC 7493 I-JSON projection (`encode_ijson` / `EncodeIJSON` / `loadIjson` / `load_ijson`), YAML 1.1 migration lint (`v0.3.0+` `lint_yaml11` / `LintYAML11` / `lintYaml11` and `yamlprims-lint/1`), and checked caller-tree constructors (`spec-v1.6`, [ADR-0005](docs/decisions/ADR-0005-data-layer-emitter-and-ijson-projection.md)), while incremental document iteration and the Failsafe schema remain consumer-gated. It performs no includes, environment interpolation or network access.
@@ -67,10 +67,10 @@ make python-check  # builds and tests the yamlprims abi3 wheel and verifies corp
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Rust core (`yamlprims`) | 277 | 27 | 2 (`JEF9/02`, `L24T/01`) | 2 (`2JQS`, `X38W`) | 94 | 0 |
 | Pure Go twin (`github.com/3leaps/yamlprims/yaml`) | 277 | 27 | 2 (`JEF9/02`, `L24T/01`) | 2 (`2JQS`, `X38W`) | 94 | 0 |
-| TypeScript WASM (`@3leaps/yamlprims`)\* | 277 | 27 | 2 (`JEF9/02`, `L24T/01`) | 2 (`2JQS`, `X38W`) | 94 | 0 |
+| Native TypeScript (`@3leaps/yamlprims`) | 277 | 27 | 2 (`JEF9/02`, `L24T/01`) | 2 (`2JQS`, `X38W`) | 94 | 0 |
 | Python `PyO3` (`yamlprims`)\* | 277 | 27 | 2 (`JEF9/02`, `L24T/01`) | 2 (`2JQS`, `X38W`) | 94 | 0 |
 
-\* TypeScript WASM and Python `PyO3` wrap the Rust core (`crates/yamlprims`) and are not independent parser engines. See [docs/yaml-test-suite.md](docs/yaml-test-suite.md) for details of the four listed cases and reproduction steps.
+\* Python `PyO3` wraps the Rust core (`crates/yamlprims`) and is not an independent parser engine; Rust, pure Go, and native TypeScript are three independent parser implementations. See [docs/yaml-test-suite.md](docs/yaml-test-suite.md) for details of the four listed cases and reproduction steps.
 
 ## Reading, writing and canonical JSON
 

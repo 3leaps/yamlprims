@@ -1,11 +1,13 @@
 # @3leaps/yamlprims
 
-YAML 1.2.2 Core Schema value loader, strict wire decoder and canonical encoder
-(`yamlprims-value/1`): a binding over the Rust `yamlprims` crate, compiled to
-one WebAssembly module with no imports. Zero runtime dependencies.
+Native TypeScript YAML 1.2.2 Core Schema value loader, deterministic emitter,
+YAML 1.1 migration linter, RFC 7493 I-JSON projector, strict wire decoder, and
+canonical encoder (`yamlprims-value/1`).
 
-> **Status:** Under qualification against the `yamlprims` v1.6 specification
-> and verified in-tree against pinned `3leaps/structcorpus` conformance vectors.
+Zero runtime dependencies, zero WebAssembly, zero `eval` / `Function`, and zero
+Node-only imports (uses only ECMAScript built-ins and `TextEncoder`/`TextDecoder`).
+Runs in Node.js, Deno, Bun, browsers under strict Content Security Policy
+(without `'unsafe-eval'` or `'wasm-unsafe-eval'`), and edge worker runtimes.
 
 ```ts
 import {
@@ -19,10 +21,10 @@ import {
 } from "@3leaps/yamlprims";
 
 const doc = load("port: 8080\nenabled: true\n");
-const plain = parse("port: 8080\nenabled: true\n"); // v0.3.0+
-const yamlOut = stringify(plain); // v0.3.0+ (or dump(plain) in v0.2.0+)
-const lint = lintYaml11("flag: yes\n"); // v0.3.0+
-const ijsonBytes = loadIjson(yamlOut);
+const plain = parse("port: 8080\nenabled: true\n");
+const yamlOut = stringify(plain);
+const lint = lintYaml11("flag: yes\n");
+const ijson = loadIjson(yamlOut);
 const wire = encode([doc]);
 const decoded = decodeWire(wire);
 ```

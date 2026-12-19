@@ -61,12 +61,10 @@ test-rust:
 check-rust:
 	$(CARGO) fmt --all --check
 	$(CARGO) fmt --manifest-path $(PY_BINDING)/Cargo.toml --check
-	$(CARGO) fmt --manifest-path $(TS_BINDING)/Cargo.toml --check
 	$(CARGO) fmt --manifest-path fuzz/Cargo.toml --check
 	$(CARGO) check --locked --workspace --all-targets
 	CARGO_TARGET_DIR=$(CURDIR)/target/fuzz-check $(CARGO) check --manifest-path fuzz/Cargo.toml --locked --all-features --all-targets
 	CARGO_TARGET_DIR=$(CURDIR)/target/python $(CARGO) check --manifest-path $(PY_BINDING)/Cargo.toml --locked --all-targets
-	CARGO_TARGET_DIR=$(CURDIR)/target/wasm RUSTFLAGS="-Clink-arg=--max-memory=134217728" $(CARGO) check --manifest-path $(TS_BINDING)/Cargo.toml --target wasm32-unknown-unknown --locked
 
 msrv-check:
 	$(CARGO) +$(MSRV) test --locked --workspace -- --test-threads=1
@@ -147,7 +145,6 @@ deps-check:
 deny:
 	$(CARGO) deny --locked check
 	$(CARGO) deny --manifest-path $(PY_BINDING)/Cargo.toml --locked check
-	$(CARGO) deny --manifest-path $(TS_BINDING)/Cargo.toml --locked check
 	$(CARGO) deny --manifest-path fuzz/Cargo.toml --all-features --locked check
 
 vulncheck:
@@ -187,14 +184,12 @@ lint-shell:
 fmt:
 	$(CARGO) fmt --all
 	$(CARGO) fmt --manifest-path $(PY_BINDING)/Cargo.toml
-	$(CARGO) fmt --manifest-path $(TS_BINDING)/Cargo.toml
 	gofmt -w yaml cmd
 	@echo "Markdown uses UTF-8, LF and no trailing whitespace; make check verifies these rules."
 
 fmt-check:
 	$(CARGO) fmt --all -- --check
 	$(CARGO) fmt --manifest-path $(PY_BINDING)/Cargo.toml -- --check
-	$(CARGO) fmt --manifest-path $(TS_BINDING)/Cargo.toml -- --check
 	@out="$$(gofmt -l yaml cmd)"; if [ -n "$$out" ]; then echo "gofmt: $$out"; exit 1; fi
 
 version:
@@ -207,7 +202,6 @@ version-check:
 	@test "$(VERSION)" = "$$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" || { echo "VERSION and Cargo.toml differ"; exit 1; }
 	@test "$(VERSION)" = "$$(sed -n 's/^version = "\(.*\)"/\1/p' $(PY_BINDING)/Cargo.toml | head -1)" || { echo "VERSION and $(PY_BINDING)/Cargo.toml differ"; exit 1; }
 	@test "$(VERSION)" = "$$(sed -n 's/^version = "\(.*\)"/\1/p' $(PY_BINDING)/pyproject.toml | head -1)" || { echo "VERSION and $(PY_BINDING)/pyproject.toml differ"; exit 1; }
-	@test "$(VERSION)" = "$$(sed -n 's/^version = "\(.*\)"/\1/p' $(TS_BINDING)/Cargo.toml | head -1)" || { echo "VERSION and $(TS_BINDING)/Cargo.toml differ"; exit 1; }
 	@test "$(VERSION)" = "$$($(PYTHON) -c 'import json; print(json.load(open("$(TS_BINDING)/package.json"))["version"])')" || { echo "VERSION and $(TS_BINDING)/package.json differ"; exit 1; }
 	@echo "[ok] version-check"
 

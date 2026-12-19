@@ -36,6 +36,9 @@ args=(
   --rust-driver "$rust_driver"
   --go-driver "$go_driver"
 )
+if [ -f "$root/bindings/typescript/dist/index.js" ] && command -v node >/dev/null 2>&1; then
+  args+=(--ts-driver "$root/scripts/ts-crosscheck-driver.mjs")
+fi
 if [ -n "${YAML_TEST_SUITE_ARCHIVE:-}" ]; then
   args+=(--archive "$YAML_TEST_SUITE_ARCHIVE")
 elif [ -n "${YAML_TEST_SUITE_DIR:-}" ]; then

@@ -62,5 +62,8 @@ if [ -z "$go_driver" ]; then
   go_driver="$tmp/structcorpus-driver-go"
   GOWORK=off CGO_ENABLED=0 go build -o "$go_driver" ./cmd/structcorpus-driver
 fi
+if [ -z "${YAMLPRIMS_FUZZ_TS_DRIVER+x}" ] && [ -f "$root/bindings/typescript/dist/index.js" ] && command -v node >/dev/null 2>&1; then
+  export YAMLPRIMS_FUZZ_TS_DRIVER="$root/scripts/ts-crosscheck-driver.mjs"
+fi
 
 python3 -I "$helper" run "$root/fuzz/known-differences.jsonl" "$rust_driver" "$go_driver" "$out" "$@"
