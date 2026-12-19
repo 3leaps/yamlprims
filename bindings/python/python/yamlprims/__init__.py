@@ -3258,9 +3258,9 @@ def to_plain(
 ) -> Any:
     """Project a `Node` or `Document` to plain Python values (`dict`, `list`, `str`, `int`, `float`, `bool`, `None`).
 
-    Fails with `YamlprimsError(kind="type")` on:
-    - non-`string` mapping keys (preventing Python `True == 1 == 1.0` dict key collisions),
-    - `Tagged` values.
+    Fails with:
+    - `YamlprimsError(kind="unknown_tag")` on `Tagged` values or keys (checked before the key-kind check),
+    - `YamlprimsError(kind="type")` on other non-`string` mapping keys (preventing Python `True == 1 == 1.0` dict key collisions).
     Enforces `max_depth`, `max_nodes`, and cyclic graph detection via `id(obj)`.
     """
     opts = validate_options(options)

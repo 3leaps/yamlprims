@@ -10,7 +10,7 @@ and package releases adhere to [Semantic Versioning](https://semver.org/spec/v2.
 
 ## [0.4.0] - 2026-12-19
 
-Implements specification revision `1.9` across Rust, pure Go, TypeScript (WASM), Python, and the CLI. See [docs/releases/v0.4.0.md](docs/releases/v0.4.0.md) for caller-observable changes and `yaml-test-suite` (`data-2022-01-17`) known differences.
+Implements the specification revision `1.9` semantic and error-contract rules across Rust, pure Go, TypeScript (WASM, per ADR-0006), Python, and the CLI; the native TypeScript engine ships in a later minor. See [docs/releases/v0.4.0.md](docs/releases/v0.4.0.md) for caller-observable changes and `yaml-test-suite` (`data-2022-01-17`) known differences.
 
 ### Added
 

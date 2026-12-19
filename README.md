@@ -28,8 +28,11 @@ The Rust implementation uses `granit-parser` as its internal event source; the p
 ## Status and participation
 
 Current specification: [Revision 1.9](docs/spec/yamlprims-spec.md)
-(`SPEC_VERSION` `1.9`, implemented by `v0.4.0` across Rust, pure Go, TypeScript
-WASM, Python, and the CLI). Latest tagged specification:
+(`SPEC_VERSION` `1.9`; `v0.4.0` implements its semantic and error-contract rules
+across Rust, pure Go, TypeScript WASM, Python, and the CLI, while the native
+TypeScript engine in §11.5 remains deferred under
+[ADR-0006](docs/decisions/ADR-0006-native-typescript-implementation.md)). Latest
+tagged specification:
 [**spec-v1.8**](https://github.com/3leaps/yamlprims/tree/spec-v1.8)
 ([ADR-0006](docs/decisions/ADR-0006-native-typescript-implementation.md)).
 Earlier specification tags (`spec-v1.0` through `spec-v1.7`) and their file digests remain immutable, including
