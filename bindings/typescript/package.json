@@ -1,7 +1,7 @@
 {
   "name": "@3leaps/yamlprims",
   "version": "0.4.0",
-  "description": "YAML 1.2.2 Core Schema value loader, strict wire decoder and canonical encoder (yamlprims-value/1)",
+  "description": "Native TypeScript YAML 1.2.2 Core Schema value loader, emitter, linter, strict wire decoder and canonical encoder (yamlprims-value/1)",
   "license": "MIT OR Apache-2.0",
   "repository": {
     "type": "git",
@@ -13,7 +13,7 @@
     "yaml-1.2",
     "parser",
     "strict",
-    "wasm"
+    "typescript"
   ],
   "type": "module",
   "sideEffects": false,
@@ -25,10 +25,8 @@
   },
   "types": "./dist/index.d.ts",
   "files": [
-    "dist/index.js",
-    "dist/index.d.ts",
-    "dist/wasm.js",
-    "dist/wasm.d.ts",
+    "dist/**/*.js",
+    "dist/**/*.d.ts",
     "LICENSE-MIT",
     "LICENSE-APACHE",
     "NOTICE",

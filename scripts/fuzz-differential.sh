@@ -54,6 +54,10 @@ fi
 
 rust_driver=${YAMLPRIMS_FUZZ_RUST_DRIVER:-}
 go_driver=${YAMLPRIMS_FUZZ_GO_DRIVER:-}
+using_stubs=1
+if [ -z "$rust_driver" ] || [ -z "$go_driver" ]; then
+  using_stubs=0
+fi
 if [ -z "$rust_driver" ]; then
   cargo build --quiet --locked -p yamlprims --example structcorpus
   rust_driver="${CARGO_TARGET_DIR:-$root/target}/debug/examples/structcorpus"
@@ -61,6 +65,15 @@ fi
 if [ -z "$go_driver" ]; then
   go_driver="$tmp/structcorpus-driver-go"
   GOWORK=off CGO_ENABLED=0 go build -o "$go_driver" ./cmd/structcorpus-driver
+fi
+if [ -z "${YAMLPRIMS_FUZZ_TS_DRIVER+x}" ] && [ "$using_stubs" -eq 0 ]; then
+  command -v node >/dev/null 2>&1 || { echo "fuzz-differential: node is required for 3-way differential" >&2; exit 1; }
+  ts_pkg="$root/bindings/typescript"
+  if [ ! -x "$ts_pkg/node_modules/.bin/tsc" ]; then
+    (cd "$ts_pkg" && npm ci --ignore-scripts --no-audit --no-fund --silent)
+  fi
+  (cd "$ts_pkg" && rm -rf dist && node_modules/.bin/tsc -p tsconfig.json)
+  export YAMLPRIMS_FUZZ_TS_DRIVER="$root/scripts/ts-crosscheck-driver.mjs"
 fi
 
 python3 -I "$helper" run "$root/fuzz/known-differences.jsonl" "$rust_driver" "$go_driver" "$out" "$@"

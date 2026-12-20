@@ -13,10 +13,10 @@ surfaces: [library, cli]
 bindings:
   rust: shipped  # yamlprims (crates.io)
   go: shipped  # github.com/3leaps/yamlprims/yaml (in-tree pure-Go twin, CGO_ENABLED=0)
-  typescript: shipped  # @3leaps/yamlprims (npm), bindings/typescript (wasm32, no imports)
+  typescript: shipped  # @3leaps/yamlprims (npm), bindings/typescript (native TypeScript, zero deps)
   python: shipped  # yamlprims (PyPI), bindings/python (PyO3/maturin, abi3)
 target_registries: [crates_io, go_proxy, npm, pypi]
 extensions:
-  - id: typescript-wasm-binding
+  - id: native-typescript-implementation
     scope: typescript
-    reason: "zero-import wasm32-unknown-unknown module per ADR-0004 and canonprims pattern; no native N-API prebuilds"
+    reason: "native TypeScript implementation per ADR-0006; zero WebAssembly, zero eval, zero Node-only imports"

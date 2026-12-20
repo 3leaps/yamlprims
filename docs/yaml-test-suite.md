@@ -1,9 +1,10 @@
 # `yaml-test-suite` Results (`data-2022-01-17`)
 
 `yamlprims` runs the pinned [`yaml/yaml-test-suite`](https://github.com/yaml/yaml-test-suite)
-snapshot in CI against the Rust reference core and the pure-Go twin, and verifies
-byte-for-byte wire parity across all `402` cases (`308` valid: `279` with
-`in.json` and `29` without `in.json`; `94` invalid).
+snapshot in CI against all three independent engines — the Rust reference core,
+the pure-Go twin, and the native TypeScript engine — and verifies byte-for-byte
+wire parity across all `402` cases (`308` valid: `279` with `in.json` and `29`
+without `in.json`; `94` invalid).
 
 - **Pinned release:** tag `data-2022-01-17` (tag object `5f49729577242103ae23838ac2ad4d9145aec126`, commit `6e6c296ae9c9d2d5c4134b4b64d01b29ac19ff6f`)
 - **Committed pin and known differences:** [`conformance/pins/yaml-test-suite-2022-01-17.json`](../conformance/pins/yaml-test-suite-2022-01-17.json)
@@ -15,13 +16,14 @@ byte-for-byte wire parity across all `402` cases (`308` valid: `279` with
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Rust core (`yamlprims`) | 277 | 27 | 2 (`JEF9/02`, `L24T/01`) | 2 (`2JQS`, `X38W`) | 94 | 0 |
 | Pure Go twin (`github.com/3leaps/yamlprims/yaml`) | 277 | 27 | 2 (`JEF9/02`, `L24T/01`) | 2 (`2JQS`, `X38W`) | 94 | 0 |
-| TypeScript WASM (`@3leaps/yamlprims`)\* | 277 | 27 | 2 (`JEF9/02`, `L24T/01`) | 2 (`2JQS`, `X38W`) | 94 | 0 |
+| Native TypeScript (`@3leaps/yamlprims`) | 277 | 27 | 2 (`JEF9/02`, `L24T/01`) | 2 (`2JQS`, `X38W`) | 94 | 0 |
 | Python `PyO3` (`yamlprims`)\* | 277 | 27 | 2 (`JEF9/02`, `L24T/01`) | 2 (`2JQS`, `X38W`) | 94 | 0 |
 
-\* The TypeScript WASM and Python `PyO3` rows run the Rust core (`crates/yamlprims`)
-through their respective bindings; they are not independent parser engines. Rust
-and pure Go are the two independent parser implementations, and all four produce
-byte-identical `yamlprims-value/1` wire output across all `402` cases.
+\* The Python `PyO3` row runs the Rust core (`crates/yamlprims`) through its
+binding; it is not an independent parser engine. Rust, pure Go, and native
+TypeScript ([ADR-0006](decisions/ADR-0006-native-typescript-implementation.md))
+are three independent parser implementations, and all four produce byte-identical
+`yamlprims-value/1` wire output across all `402` cases.
 
 ## Known Differences (4 of 402 cases)
 

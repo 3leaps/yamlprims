@@ -161,20 +161,20 @@ def load_known(path):
     return keys
 
 
-def compare(r, g):
+def compare(r, g, other_name="go"):
     """Operations that differ for one record. Each twin's round trip is checked
     against its own wire; the cross-language wire check is separate."""
-    hangs = [f"{who}-driver-timeout" for who, x in (("rust", r), ("go", g)) if x.get("driver_timeout")]
+    hangs = [f"{who}-driver-timeout" for who, x in (("rust", r), (other_name, g)) if x.get("driver_timeout")]
     if hangs:
         return hangs
-    errs = [f"{who}-driver-error" for who, x in (("rust", r), ("go", g)) if "driver_error" in x]
+    errs = [f"{who}-driver-error" for who, x in (("rust", r), (other_name, g)) if "driver_error" in x]
     if errs:
         return errs
     ops = [f for f in CROSS if r.get(f, "") != g.get(f, "")]
     if r["roundtrip"] != r["wire"]:
         ops.append("rust-roundtrip")
     if g["roundtrip"] != g["wire"]:
-        ops.append("go-roundtrip")
+        ops.append(f"{other_name}-roundtrip")
     return ops
 
 
@@ -190,8 +190,9 @@ def run_batch(driver, recs, per_record):
     subprocess.run kills the driver when the timeout expires."""
     text = "".join(json.dumps(r) + "\n" for r in recs)
     limit = per_record + CHUNK_SLACK * len(recs)
+    cmd = ["node", driver] if driver.endswith(".mjs") else [driver, "--crosscheck-jsonl"]
     try:
-        p = subprocess.run([driver, "--crosscheck-jsonl"], input=text, capture_output=True, text=True, timeout=limit)
+        p = subprocess.run(cmd, input=text, capture_output=True, text=True, timeout=limit)
     except subprocess.TimeoutExpired:
         return None, None
     if p.returncode != 0:
@@ -266,26 +267,41 @@ def main_run(known_path, rust_driver, go_driver, out, specs):
     hangs = {"rust": [], "go": []}
     rust = run_driver(rust_driver, records, hangs["rust"]) if records else []
     go = run_driver(go_driver, records, hangs["go"]) if records else []
+    ts_driver = os.environ.get("YAMLPRIMS_FUZZ_TS_DRIVER", "")
+    ts = None
+    if ts_driver and records:
+        hangs["ts"] = []
+        ts = run_driver(ts_driver, records, hangs["ts"])
     for who, batches in hangs.items():
         for ids in batches:
             cid = f"chunk:{len(ids)}:{ids[0]}..{ids[-1]}"
             found.append((cid, f"{who}-driver-chunk-timeout"))
             details.append({"id": cid, "operation": f"{who}-driver-chunk-timeout", "records": ids})
-    for (digest, name), r, g in zip(meta, rust, go):
-        for op in compare(r, g):
+    for idx, ((digest, name), r, g) in enumerate(zip(meta, rust, go)):
+        for op in compare(r, g, "go"):
             if op not in TIMEOUT_OPS and (digest, name, op) in known:
                 continue
             found.append((r["id"], op))
             details.append({"id": r["id"], "operation": op, "rust": r, "go": g})
+        if ts is not None:
+            t = ts[idx]
+            for op in compare(r, t, "ts"):
+                if op in ("rust-driver-timeout", "rust-driver-error", "rust-roundtrip"):
+                    continue
+                if op != "ts-driver-timeout" and (digest, name, op) in known:
+                    continue
+                found.append((r["id"], f"ts:{op}"))
+                details.append({"id": r["id"], "operation": f"ts:{op}", "rust": r, "ts": t})
     if found:
         report = write_new(out, "differential-failures.jsonl", "".join(json.dumps(d) + "\n" for d in details))
         for rid, op in found[:20]:
             print(f"DIFF {op}: {rid}", file=sys.stderr)
-        n_timeouts = sum(1 for _, op in found if op in TIMEOUT_OPS)
+        n_timeouts = sum(1 for _, op in found if op in TIMEOUT_OPS or op == "ts:ts-driver-timeout")
         sys.exit(
             f"fuzz-differential FAILED: {len(found)} unlisted differences ({n_timeouts} driver timeouts) in {len(records)} records; details in {report}"
         )
-    print(f"fuzz-differential PASS: {len(records)} records ({len(records) // 2} inputs), no unlisted Rust/Go differences")
+    engines_label = "Rust/Go/TS" if ts is not None else "Rust/Go"
+    print(f"fuzz-differential PASS: {len(records)} records ({len(records) // 2} inputs), no unlisted {engines_label} differences")
 
 
 def _ancestors(path):

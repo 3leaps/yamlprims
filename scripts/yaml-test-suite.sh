@@ -28,6 +28,15 @@ case "$(uname -s)" in
 esac
 GOWORK=off CGO_ENABLED=0 go build -o "$go_driver" ./cmd/structcorpus-driver
 
+# Always compile current TypeScript source cleanly and fail closed if Node/tsc
+# are absent so 3-way yaml-test-suite never silently skips TypeScript.
+command -v node >/dev/null 2>&1 || { echo "yaml-test-suite: node is required for 3-way check" >&2; exit 1; }
+ts_pkg="$root/bindings/typescript"
+if [ ! -x "$ts_pkg/node_modules/.bin/tsc" ]; then
+  (cd "$ts_pkg" && npm ci --ignore-scripts --no-audit --no-fund --silent)
+fi
+(cd "$ts_pkg" && rm -rf dist && node_modules/.bin/tsc -p tsconfig.json)
+
 python="${PYTHON:-python3}"
 pin="$root/conformance/pins/yaml-test-suite-2022-01-17.json"
 
@@ -35,6 +44,7 @@ args=(
   --pin "$pin"
   --rust-driver "$rust_driver"
   --go-driver "$go_driver"
+  --ts-driver "$root/scripts/ts-crosscheck-driver.mjs"
 )
 if [ -n "${YAML_TEST_SUITE_ARCHIVE:-}" ]; then
   args+=(--archive "$YAML_TEST_SUITE_ARCHIVE")

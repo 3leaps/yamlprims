@@ -363,6 +363,7 @@ def main(argv: list[str] | None = None) -> int:
     src.add_argument("--dir", type=pathlib.Path, help="Path to extracted yaml-test-suite directory")
     parser.add_argument("--rust-driver", type=pathlib.Path, help="Path to Rust structcorpus example binary")
     parser.add_argument("--go-driver", type=pathlib.Path, help="Path to Go structcorpus-driver binary")
+    parser.add_argument("--ts-driver", type=pathlib.Path, help="Path to Node native TypeScript crosscheck driver (.mjs)")
     parser.add_argument("--json-out", type=pathlib.Path, help="Optional path to write JSON summary report")
     args = parser.parse_args(argv)
 
@@ -384,6 +385,8 @@ def main(argv: list[str] | None = None) -> int:
         engine_wires["rust"] = run_driver([str(args.rust_driver), "--crosscheck-jsonl"], cases)
     if args.go_driver is not None:
         engine_wires["go"] = run_driver([str(args.go_driver), "--crosscheck-jsonl"], cases)
+    if args.ts_driver is not None:
+        engine_wires["typescript"] = run_driver(["node", str(args.ts_driver)], cases)
 
     report, errors = grade_suite(cases, engine_wires, pin)
     if args.json_out is not None:
