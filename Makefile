@@ -21,7 +21,7 @@ SHELL_SOURCES := $(wildcard scripts/*.sh tests/release/*.sh conformance/*.sh)
 
 .PHONY: all help prepush precommit pr-final check-tooling lint-workflows
 .PHONY: check test-docs lint lint-shell lint-yaml fmt-yaml fmt fmt-check
-.PHONY: test-rust check-rust msrv-check check-go test-go test-go-race crosscheck yaml-test-suite fuzz-replay fuzz-smoke fuzz-differential test-fuzz-tooling python-check ts-check test-conformance-tools build clean
+.PHONY: test-rust check-rust msrv-check check-go test-go test-go-race crosscheck yaml-test-suite fuzz-replay fuzz-smoke fuzz-differential test-fuzz-tooling python-check ts-check ts-runtime-gate test-conformance-tools build clean
 .PHONY: version spec-version version-check check-packages deps-check deny vulncheck
 .PHONY: workflow-pin jq-portability content-check host-path-check surface-scan doctor
 .PHONY: test-release-tag-controls release-tooling-test release-check release-github-preflight
@@ -104,6 +104,9 @@ python-check:
 
 ts-check:
 	@scripts/ts-check.sh
+
+ts-runtime-gate:
+	@scripts/ts-runtime-gate.sh
 
 test-conformance-tools:
 	$(PYTHON) -B -m unittest discover -s conformance -p 'test_*.py'

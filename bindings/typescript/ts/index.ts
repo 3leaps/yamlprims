@@ -1324,7 +1324,7 @@ function obtainCsprngKeys(): readonly [bigint, bigint] {
   return [buf[0]!, buf[1]!];
 }
 
-const SIP_KEYS: readonly [bigint, bigint] = obtainCsprngKeys();
+let sipKeys: readonly [bigint, bigint] | null = null;
 
 function requireSipKeys(): readonly [bigint, bigint] {
   const g = globalThis as { crypto?: { getRandomValues?: (arr: BigUint64Array) => void } };
@@ -1335,7 +1335,10 @@ function requireSipKeys(): readonly [bigint, bigint] {
       "cryptographic random source (globalThis.crypto.getRandomValues) is unavailable",
     );
   }
-  return SIP_KEYS;
+  if (sipKeys === null) {
+    sipKeys = obtainCsprngKeys();
+  }
+  return sipKeys;
 }
 
 function rotl64(x: bigint, b: bigint): bigint {
