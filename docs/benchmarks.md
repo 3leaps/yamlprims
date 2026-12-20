@@ -164,3 +164,25 @@ The peak RSS figures above were measured on macOS. On Linux, `docpresser`
 reports a driver's peak as never lower than the memory `docpresser` itself held
 when it started the driver, so small drivers are over-reported there (see its
 `SECURITY.md`).
+
+## 5. TypeScript: WebAssembly (`v0.4.0`) vs Native TypeScript (ADR-0006)
+
+[ADR-0006](decisions/ADR-0006-native-typescript-implementation.md) requires
+measuring throughput and peak memory of the native TypeScript implementation
+against the `v0.4.0` WebAssembly package before the swap (threshold: neither
+metric more than 2x worse than WebAssembly).
+
+Measured on Apple M2 Max (`darwin/arm64`, 64 GiB) under Node.js `v22.23.4`,
+one fresh Node.js process per engine/profile with `/usr/bin/time -l` for
+process peak RSS (`ru_maxrss`) and 1 warmup + 5 timed iterations (median
+reported):
+
+| Workload | Input size | `v0.4.0` WASM | Native TypeScript | Speedup | WASM Peak RSS | Native Peak RSS | RSS ratio |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Kubernetes bundle (600 Deployment docs, `loadAllBytes`) | 466 KiB | 250.4 ms (1.82 MiB/s) | 208.4 ms (2.18 MiB/s) | 1.20x | 350.0 MiB | 157.7 MiB | 0.45x |
+| OpenAPI 3.1 nested schema (`loadBytes` / `dump`) | 266 KiB | 133.0 ms load / 137.5 ms emit | 123.3 ms load / 51.2 ms emit | 1.08x load / 2.68x emit | 328.9 MiB | 161.6 MiB | 0.49x |
+| Flat config (12,000 keys, `loadBytes`) | 305 KiB | 143.9 ms (2.07 MiB/s) | 118.5 ms (2.51 MiB/s) | 1.21x | 273.0 MiB | 156.6 MiB | 0.57x |
+| Adversarial containment (`alias-pyramid`, `anchor-churn`, `deep-nesting`) | — | all 3 refused (`limit_exceeded` / `recursive_alias`, 0.3–17.6 ms) | all 3 refused (`limit_exceeded` / `recursive_alias`, 0.6–74.6 ms) | bounded | 73.0 MiB | 134.0 MiB | 1.84x |
+
+- **Packed npm tarball (`@3leaps/yamlprims`):** `v0.4.0` WASM `281,550` bytes (`275.0 KiB`) vs native TypeScript `117,408` bytes (`114.7 KiB`, `0.42x`).
+- Both throughput (1.08x–2.68x faster on load and emit) and peak RSS (0.45x–0.57x on multi-document/schema/flat workloads, 1.84x on cold single-shot adversarial refusal) meet the ADR-0006 2x acceptance bar.

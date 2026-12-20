@@ -151,3 +151,32 @@ test("leading U+FEFF inside scalars, mapping keys, local tags, and emit/reload i
   assert.equal(reloaded.root.entries[0][0].value, "\uFEFFabc");
   assert.equal(reloaded.root.entries[1][0].value, "abc");
 });
+
+test("module import performs no global-scope CSPRNG call (edge-worker compatible)", async () => {
+  // Fresh dynamic import via query string to exercise top-level module init
+  // while asserting crypto.getRandomValues is not called at import time.
+  const orig = globalThis.crypto.getRandomValues.bind(globalThis.crypto);
+  let calls = 0;
+  Object.defineProperty(globalThis.crypto, "getRandomValues", {
+    configurable: true,
+    writable: true,
+    value(arr) {
+      calls += 1;
+      return orig(arr);
+    },
+  });
+  try {
+    const resolved = import.meta.resolve("@3leaps/yamlprims");
+    const mod = await import(`${resolved}?edge_probe=${Date.now()}`);
+    assert.equal(calls, 0, "module import must not call crypto.getRandomValues in global scope");
+    const doc = mod.load("a: 1\nb: 2\n");
+    assert.equal(doc.root.kind, "mapping");
+    assert.ok(calls >= 1, "first mapping hash must lazily initialize SipHash keys");
+  } finally {
+    Object.defineProperty(globalThis.crypto, "getRandomValues", {
+      configurable: true,
+      writable: true,
+      value: orig,
+    });
+  }
+});

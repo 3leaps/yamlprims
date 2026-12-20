@@ -3,10 +3,11 @@
 The workspace contains a working Rust `yamlprims` core, a `Profile B` pure-Go
 twin (`yaml/` in root `go.mod`, `github.com/3leaps/yamlprims/yaml`,
 `CGO_ENABLED=0`, standard library only) with its conformance and crosscheck
-driver (`cmd/structcorpus-driver`), isolated TypeScript WASM
-([`bindings/typescript/`](../bindings/typescript/README.md), `@3leaps/yamlprims`)
-and Python `PyO3/maturin` ([`bindings/python/`](../bindings/python/README.md),
-`yamlprims`) bindings, and the `yamlprims-cli` command-line binary (see
+driver (`cmd/structcorpus-driver`), a native TypeScript implementation
+([`bindings/typescript/`](../bindings/typescript/README.md), `@3leaps/yamlprims`,
+zero runtime dependencies, zero WebAssembly per [ADR-0006](decisions/ADR-0006-native-typescript-implementation.md)),
+an isolated Python `PyO3/maturin` ([`bindings/python/`](../bindings/python/README.md),
+`yamlprims`) binding, and the `yamlprims-cli` command-line binary (see
 [docs/releases/](releases/)).
 Package versions, specification tags and wire versions are separate namespaces.
 
@@ -151,14 +152,17 @@ physical RSS limits. The `Profile B` pure-Go twin (`yaml/` in root `go.mod`,
 `conformance/pins/pin-b52fcd0.json` (`conformance/requalify.sh`) and verified for
 byte-for-byte wire, `DecodeWire` round-trip, plain-JSON, `emit_all`,
 `encode_ijson`, and `encode_lint` (`yamlprims-lint/1`) parity with the Rust core
-via `make crosscheck`. The isolated language bindings (`bindings/typescript/`
-zero-import WASM module and `bindings/python/` `PyO3/maturin` `abi3-py310` wheel)
+via `make crosscheck`. The native TypeScript implementation (`bindings/typescript/`,
+verified across Node.js, Deno, Bun, strict-CSP headless Chrome, and `workerd` via
+`make ts-check` and `make ts-runtime-gate`) and the isolated Python `PyO3/maturin`
+`abi3-py310` binding (`bindings/python/`, via `make python-check`)
 are verified in-tree against `conformance/vectors/cases.jsonl` (`296` vectors)
-and `structcorpus --crosscheck-jsonl` via `make ts-check` and `make python-check`,
+and `structcorpus --crosscheck-jsonl`,
 and ship as signed release assets for npm (`@3leaps/yamlprims`) and PyPI
 (`yamlprims`) ([build specification](build-spec.md),
 [ADR-0004](decisions/ADR-0004-profile-b-go-twin-and-wasm-pyo3-bindings.md),
-[ADR-0005](decisions/ADR-0005-data-layer-emitter-and-ijson-projection.md)).
+[ADR-0005](decisions/ADR-0005-data-layer-emitter-and-ijson-projection.md),
+[ADR-0006](decisions/ADR-0006-native-typescript-implementation.md)).
 
 The working specification is at revision `1.9`; tagged specifications remain at
 their immutable baselines. Historical draft-status prose inside those tags does
