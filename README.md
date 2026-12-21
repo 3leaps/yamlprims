@@ -5,14 +5,14 @@ starting with the contract.**
 
 The repository contains the [specification](docs/spec/yamlprims-spec.md),
 [build specification](docs/build-spec.md), [decision records](docs/decisions/README.md),
-the `Profile B` Rust (`crates/yamlprims`, `yamlprims` on crates.io), pure-Go (`github.com/3leaps/yamlprims/yaml`), and native TypeScript (`bindings/typescript/`, `@3leaps/yamlprims` on npm) implementations, the Python `PyO3/maturin` (`bindings/python/`, `yamlprims` on PyPI) binding, and the [CLI](crates/yamlprims-cli/README.md). See [implementation status](docs/implementation.md), the [v0.4.0 release notes](docs/releases/v0.4.0.md), the [`yaml-test-suite` results](docs/yaml-test-suite.md), the [libyaml migration guide](docs/migrating-from-libyaml.md), and the [containment and workload evidence](docs/benchmarks.md) for current coverage
+the `Profile B` Rust (`crates/yamlprims`, `yamlprims` on crates.io), pure-Go (`github.com/3leaps/yamlprims/yaml`), and native TypeScript (`bindings/typescript/`, `@3leaps/yamlprims` on npm) implementations, the Python `PyO3/maturin` (`bindings/python/`, `yamlprims` on PyPI) binding, and the [CLI](crates/yamlprims-cli/README.md). See [implementation status](docs/implementation.md), the [v0.5.0 release notes](docs/releases/v0.5.0.md), the [`yaml-test-suite` results](docs/yaml-test-suite.md), the [libyaml migration guide](docs/migrating-from-libyaml.md), and the [containment and workload evidence](docs/benchmarks.md) for current coverage
 and remaining work.
 
 ## What we are building
 
 - **Memory-safe YAML reading and writing:** a safe alternative to `libyaml`-backed loaders and dumpers for YAML 1.2.2 Core data, in Rust, pure Go, native TypeScript and Python. Loading is bounded by validated resource limits across strings, byte slices, and readers (`from_str`, `load_bytes`, and `v0.3.0+` `from_slice` / `from_reader` / `load_reader` in Rust; `Load`, `LoadBytes`, and `v0.3.0+` `LoadReader` / `Unmarshal` / `UnmarshalReader` in Go; `load` and `v0.3.0+` `parse` / `parseAll` in TypeScript; `load` and `v0.3.0+` `safe_load` / `safe_load_all` in Python); writing is deterministic 2-space block-first Core emission (`emit` / `emit_all` / `to_string` and `v0.3.0+` `emit_writer` / `emit_all_writer` / `to_writer` in Rust, `Emit` / `EmitAll` / `Marshal` and `v0.3.0+` `EmitWriter` / `EmitAllWriter` / `MarshalWriter` in Go, `dump` / `dumpAll` and `v0.3.0+` `stringify` / `stringifyAll` in TypeScript, `dump` / `dump_all` and `v0.3.0+` `safe_dump` / `safe_dump_all` in Python, `yamlprims emit` on the CLI) with `CompatQuoting::Yaml11Safe` by default, so strings such as `yes`, `on`, `010` or `1:30` are quoted and stay strings for YAML 1.1 readers. See the [libyaml migration guide](docs/migrating-from-libyaml.md) for side-by-side replacements and semantic differences.
 - **YAML 1.1 → YAML 1.2.2 Core migration lint (`v0.3.0+`):** `lint_yaml11` (Rust and Python), `LintYAML11` (Go), `lintYaml11` (TypeScript), `encode_lint` (`yamlprims-lint/1`), and `yamlprims check --lint-yaml11 [--format=text|json]` (CLI) inspect YAML streams for four closed classes of unquoted YAML 1.1 compatibility hazards (`yaml11_boolean`, `yaml11_number`, `yaml11_sexagesimal`, `yaml11_merge_key`) with exact source spans and structured paths.
-- **YAML to canonical JSON:** strict RFC 7493 I-JSON projection (`load_ijson` / `encode_ijson` in Rust, `LoadIJSON` / `EncodeIJSON` in Go, `loadIjson` in TypeScript, `load_ijson` in Python, `yamlprims dump --ijson` on the CLI) admits only single documents with string keys, finite numbers within the interoperable ranges and no Unicode noncharacters, so its output can be canonicalized with RFC 8785 JCS by [canonprims](https://github.com/3leaps/canonprims) (see [Reading, writing and canonical JSON](#reading-writing-and-canonical-json)).
+- **YAML to canonical JSON:** strict RFC 7493 I-JSON projection (`load_ijson` / `encode_ijson` in Rust, `LoadIJSON` / `EncodeIJSON` in Go, `loadIjson` in TypeScript, `load_ijson` in Python, `yamlprims dump --ijson` on the CLI) admits only single documents with string keys, finite numbers within the interoperable ranges and no Unicode noncharacters, so its output can be canonicalized with RFC 8785 JCS by [canonprims](https://github.com/3leaps/canonprims) (see [Reading, writing and canonical JSON](#reading-writing-and-canonical-json) and the [YAML + JSON canonical digest pair guide](https://github.com/3leaps/canondocs/blob/main/docs/guides/yaml-json-digest-pair.md)).
 - **Strict YAML 1.2.2 Core Schema data layer:** Owned values with exact 128-bit integers (`i128::MIN..=u128::MAX`), IEEE 754 `f64` floats, arbitrary mapping keys (`Value::key_eq`), retained non-core tags (`UnknownTags::Preserve` by default or `UnknownTags::Reject`), and strict flow/block indentation ([ADR-0003](docs/decisions/ADR-0003-strict-indentation.md)). YAML 1.1 boolean words (`yes`, `no`, `on`, `off`, `y`, `n`) resolve as plain strings.
 - **Explicit duplicate-key, `NaN`-key and merge policies:** Duplicate mapping keys are always rejected (`ErrorKind::DuplicateKey` with `RelatedRole::FirstDefinition`), `NaN` keys are rejected (`ErrorKind::InvalidKey`), and `<<` merge directives default to `MergeKeys::Reject` with explicit opt-in `MergeKeys::Apply` or `MergeKeys::AsKey` ([ADR-0001](docs/decisions/ADR-0001-explicit-merge-policy.md)).
 - **Source locations, provenance and closed syntax taxonomy:** Byte/line/column spans, `Via::Alias` and `Via::Merge` provenance, boxed `Error` ownership ([DDR-0002](docs/decisions/DDR-0002-boxed-error-ownership.md)), and a closed 81-code `SyntaxKind` vocabulary shared across generic loading, typed `serde::Deserialize` (`from_str`, `from_str_with`, `from_node`), and canonical `yamlprims-value/1` wire output.
@@ -28,13 +28,11 @@ The Rust implementation uses `granit-parser` as its internal event source; the p
 ## Status and participation
 
 Current specification: [Revision 1.9](docs/spec/yamlprims-spec.md)
-(`SPEC_VERSION` `1.9`; `v0.4.0` implements its semantic and error-contract rules
-across Rust, pure Go, TypeScript WASM, Python, and the CLI, while the native
-TypeScript engine in §11.5 remains deferred under
-[ADR-0006](docs/decisions/ADR-0006-native-typescript-implementation.md)). Latest
-tagged specification:
-[**spec-v1.8**](https://github.com/3leaps/yamlprims/tree/spec-v1.8)
-([ADR-0006](docs/decisions/ADR-0006-native-typescript-implementation.md)).
+(`SPEC_VERSION` `1.9`; `v0.5.0` implements the full revision `1.9` contract
+across Rust, pure Go, native TypeScript per
+[ADR-0006](docs/decisions/ADR-0006-native-typescript-implementation.md),
+Python, and the CLI). Latest tagged specification:
+[**spec-v1.9**](https://github.com/3leaps/yamlprims/tree/spec-v1.9).
 Earlier specification tags (`spec-v1.0` through `spec-v1.7`) and their file digests remain immutable, including
 historical draft-status wording. A specification tag may include in-development
 Rust source; it does not imply a crate release, API freeze or conformance of
