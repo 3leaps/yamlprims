@@ -8,6 +8,26 @@ and package releases adhere to [Semantic Versioning](https://semver.org/spec/v2.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-20
+
+Replaces the WebAssembly build behind `@3leaps/yamlprims` with a native TypeScript implementation per [ADR-0006](docs/decisions/ADR-0006-native-typescript-implementation.md) and specification revision `1.9`. See [docs/releases/v0.5.0.md](docs/releases/v0.5.0.md) for breaking changes, conformance vector counts, and benchmark comparisons.
+
+### Breaking (`@3leaps/yamlprims`)
+
+- Removed the six WebAssembly-only exports (`ABI_VERSION`, `MAX_OPTIONS_BYTES`, `MAX_WASM_INPUT_CEILING`, `MAX_WASM_MEMORY_BYTES`, `MAX_WASM_MEMORY_PAGES`, `WASM_HIGH_WATER_RECYCLE_BYTES`); no WebAssembly subpath export is kept. `@3leaps/yamlprims` `v0.4.0` remains the WebAssembly build.
+- Removed the 64 MiB WebAssembly linear-memory wire and owned-weight refusals (`LimitExceeded(..., configured: 67_108_864)`); the configured `Limits` and `EmitLimits` are now the only bounds in TypeScript, matching Rust and Go.
+
+### Added
+
+- Native TypeScript YAML 1.2.2 Core engine, loader, emitter, strict RFC 7493 I-JSON projection, and YAML 1.1 migration linter (`bindings/typescript/ts/engine/`, `bindings/typescript/ts/core/`) with zero runtime dependencies, zero WebAssembly, zero `eval`/`Function`, and lazy CSPRNG SipHash key initialization for edge-worker global-scope compatibility.
+- Strict-CSP headless Chrome (`default-src 'none'; script-src 'self'`) and pinned Cloudflare `workerd` (`no_nodejs_compat`) runtime gate (`scripts/ts-runtime-gate.sh`, `bindings/typescript/runtime-gate/`, CI `typescript-runtimes` job) plus tarball runtime-posture scan (`scripts/ts-check.sh`).
+- Pinned `yaml-test-suite` (`data-2022-01-17`, 402 cases) three-way Rust/Go/TypeScript CI gate (`scripts/yaml-test-suite.sh`, `docs/yaml-test-suite.md`), three-way `fuzz-differential` (`scripts/ts-crosscheck-driver.mjs`), and macOS/Windows/ARM64 core + Go 1.21 floor CI jobs.
+- `v0.4.0` WebAssembly vs native TypeScript throughput, peak RSS, and packed tarball size comparison in `docs/benchmarks.md` (§5).
+
+### Changed
+
+- Updated `.fulmen/repo.yaml` from `typescript-wasm-binding` to `native-typescript-implementation` and refreshed repository documentation (`README.md`, `docs/build-spec.md`, `docs/implementation.md`, `docs/releases.md`).
+
 ## [0.4.0] - 2026-12-19
 
 Implements the specification revision `1.9` semantic and error-contract rules across Rust, pure Go, TypeScript (WASM, per ADR-0006), Python, and the CLI; the native TypeScript engine ships in a later minor. See [docs/releases/v0.4.0.md](docs/releases/v0.4.0.md) for caller-observable changes and `yaml-test-suite` (`data-2022-01-17`) known differences.
