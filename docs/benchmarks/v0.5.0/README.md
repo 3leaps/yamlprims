@@ -2,9 +2,8 @@
 
 This page records performance and memory measurements for `yamlprims` `v0.5.0`
 (Rust `yamlprims` `0.5.0`, pure-Go `github.com/3leaps/yamlprims` `v0.5.0`, and
-native TypeScript `@3leaps/yamlprims` `0.5.0`). Because `v0.5.1` makes no
-changes to any engine or binding runtime source, these measurements also apply
-to `v0.5.1`.
+native TypeScript `@3leaps/yamlprims` `0.5.0`). `v0.5.1` was not re-measured; it
+makes no changes to any engine or binding runtime source.
 
 For adversarial containment (`alias-pyramid`, `anchor-churn`, `deep-nesting`,
 where both `yamlprims` drivers refused all hostile inputs within configured
@@ -30,7 +29,10 @@ On this host, Go and Rust `yamlprims` had higher median throughput on the flat
 and `openapi` documents than their respective counterparts. The native
 TypeScript implementation had lower median throughput than `js-yaml` on all nine
 inputs. The Rust `yamlprims` driver recorded lower whole-child peak RSS across
-all nine inputs.
+all nine inputs; the Go `yamlprims` driver recorded higher whole-child peak RSS
+than `gopkg.in/yaml.v3` across all nine inputs, and the native TypeScript
+driver recorded higher whole-child peak RSS than `js-yaml` on eight of the nine
+inputs (lower on `wide` `8 MiB`).
 
 ### Run Environment
 
@@ -41,6 +43,7 @@ all nine inputs.
 | Raw sample artifact | [`load.ndjson`](load.ndjson) (`72` trials, `1,512` timed loads; SHA-256 `3a5a4bfc0e0a100e7eb0f190e7ec1fd9f5e805ccddea984d7a9851345a59f0ef`) |
 | Host hardware class | Apple M2 Max SoC, 12-core CPU (8 performance + 4 efficiency cores, `arm64`), 64 GiB unified memory |
 | Host OS / platform | macOS 27.3 (`macOS-27.3-arm64-arm-64bit`) |
+| Host load at run start | 1-, 5-, and 15-minute load averages: `13.58`, `13.28`, `14.40` across 12 logical CPUs |
 | Toolchains | `rustc 1.89.0 (29483883e 2025-08-04)`, `go version go1.27.5 darwin/arm64`, Node.js `v22.23.4`, `Python 3.12.13` (coordinator) |
 | Rust pair | `yamlprims-rust` (`yamlprims` `=0.5.0`) vs `serde-yaml-rust` (`serde_yaml` `0.9.34+deprecated`) |
 | Go pair | `yamlprims-go` (`github.com/3leaps/yamlprims` `v0.5.0`) vs `go-yamlv3` (`gopkg.in/yaml.v3` `v3.0.1`) |
@@ -50,8 +53,8 @@ all nine inputs.
 
 Measurements are produced out of process by
 [`3leaps/docpresser`](https://github.com/3leaps/docpresser)
-(`experiments/yaml-load`), running each engine serially in its own child process
-on a quiet host:
+(`experiments/yaml-load`), running each engine serially in its own child
+process:
 
 - **Warmups and samples:** Each `(workload, size, engine)` cell runs in a fresh
   child process with **3 warmups** followed by **21 timed loads** and a `900 s`
@@ -111,6 +114,11 @@ bytes to reach `1 MiB` (`1,048,576` bytes), `4 MiB` (`4,194,304` bytes), or
 | `wide` | 8 | 8,388,608 | 46,782 | `a8d8eb2f30d5fc9958b19ba455aef07c410aada44403acc4f92488f08b4655df` | `43457f873a94cf1d9c0c5837c0b213b2b94905847c7cab7f072768d6e6a49d35` |
 
 ### Driver Identities
+
+Drivers that share an interpreter entrypoint script (`drivers/node-yaml/driver.mjs`
+for `node-yaml` and `yamlprims-ts`, and `drivers/python-yaml/driver.py` for
+`python-pyyaml-csafe` and `python-pyyaml-safe`, selected via `--engine`) record
+the same entrypoint SHA-256.
 
 | Driver ID | Reported version | Driver binary / entrypoint SHA-256 |
 | --- | --- | --- |
