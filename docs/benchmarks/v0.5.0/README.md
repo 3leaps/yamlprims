@@ -43,7 +43,7 @@ inputs (lower on `wide` `8 MiB`).
 | Raw sample artifact | [`load.ndjson`](load.ndjson) (`72` trials, `1,512` timed loads; SHA-256 `3a5a4bfc0e0a100e7eb0f190e7ec1fd9f5e805ccddea984d7a9851345a59f0ef`) |
 | Host hardware class | Apple M2 Max SoC, 12-core CPU (8 performance + 4 efficiency cores, `arm64`), 64 GiB unified memory |
 | Host OS / platform | macOS 27.3 (`macOS-27.3-arm64-arm-64bit`) |
-| Host load averages (1, 5, 15 min across 12 logical CPUs) | `13.58`, `13.28`, `14.40` before driver builds; `23.04`, `15.68`, `15.23` at `bench.py` launch immediately after driver builds; `7.42`, `7.68`, `9.49` after `bench.py` completion and report validation |
+| Host load before driver builds | 1-, 5-, and 15-minute load averages: `13.58`, `13.28`, `14.40` across 12 logical CPUs (recorded before compiling the Go and Rust drivers, which built immediately prior to `bench.py`) |
 | Toolchains | `rustc 1.89.0 (29483883e 2025-08-04)`, `go version go1.27.5 darwin/arm64`, Node.js `v22.23.4`, `Python 3.12.13` (coordinator) |
 | Rust pair | `yamlprims-rust` (`yamlprims` `=0.5.0`) vs `serde-yaml-rust` (`serde_yaml` `0.9.34+deprecated`) |
 | Go pair | `yamlprims-go` (`github.com/3leaps/yamlprims` `v0.5.0`) vs `go-yamlv3` (`gopkg.in/yaml.v3` `v3.0.1`) |
