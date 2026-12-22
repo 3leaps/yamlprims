@@ -87,21 +87,27 @@ native nesting guards with headroom for the pinned scanner's simple-key
 lookahead. Focused controls cover depth boundaries, native and adapter error
 precedence, coordinates, pass counts and the native resource fallback.
 
-## Revision 1.4, 1.5, and 1.6 conformance integration
+## Conformance and specification revision integration
 
-The working specification is at revision 1.6 (`SPEC_VERSION` `1.6`,
-incorporating accepted [ADR-0005](decisions/ADR-0005-data-layer-emitter-and-ijson-projection.md)). Historical
-specification tags (`spec-v1.0` through `spec-v1.5`) and conformance pins
-retain their exact bindings. The pinned conformance baseline at
-`b52fcd090d6879a0bd58ec5a5496c6a4de90504e` (`conformance/pins/pin-b52fcd0.json`)
-adds the four revision 5 policy profiles citing specification 1.5 (same
-source-loader policy fields as revision 4, zero shipped corpus records). It keeps
+The working specification is at revision 1.9 (`SPEC_VERSION` `1.9`,
+incorporating accepted [ADR-0005](decisions/ADR-0005-data-layer-emitter-and-ijson-projection.md)
+and [ADR-0006](decisions/ADR-0006-native-typescript-implementation.md)). Historical
+specification tags (`spec-v1.0` through `spec-v1.9`) and conformance pins
+retain their exact bindings. The pinned external conformance baseline is the
+signed `structcorpus` `v0.1.0` release (tag object
+`d9d37e9d937041cebc41c31380dd02381f34dc23`, commit
+`d04cd325262717b2fcec1884536c6f72398e3b63`, `conformance/pins/pin-d04cd32.json`),
+whose inventory, hydration, and 20 result rows are byte-identical to `2f055c1`
+(which added `manifests/formats.json` and moved the `b52fcd0` YAML manifests
+under `manifests/yaml/` without changing their bytes or result rows). It includes the four
+revision 5 policy profiles citing specification 1.5 (same
+source-loader policy fields as revision 4, zero shipped corpus records),
 the 18 explicit-limit revision 1.4 records (`yamlprims-core-depth128` r1,
-`yamlprims-core-depth255` r1, and `yamlprims-core-entries2` r1) and synthetic driver controls
+`yamlprims-core-depth255` r1, and `yamlprims-core-entries2` r1), and synthetic driver controls
 (`conformance/scripts/structcorpus_probes_v14.py`) for the four revision 4
 and four revision 5 policy profiles (`yamlprims-core`, `yamlprims-core-stream`,
 `yamlprims-core-merge-apply`, `yamlprims-core-merge-as-key` r4 and r5), which
-carry zero shipped corpus records in `b52fcd0`:
+carry zero shipped corpus records in `v0.1.0`:
 
 | Revision 1.4 rule | Conformance and unit coverage |
 | --- | --- |
@@ -118,12 +124,15 @@ and Go drivers); it does not close the broader M1 release gates below.
 
 ## Remaining gates before API freeze
 
-- External corpus qualification of the `spec-v1.5` / `spec-v1.6` additions
+- External corpus qualification of the `spec-v1.5` through `spec-v1.9` additions
   (checked caller-tree constructors, heap-worklist `Drop`/`Clone`/`PartialEq` and
   bounded `Debug`, symmetric `decode_wire`, Core YAML emission, strict RFC 7493
-  I-JSON projection, reader/writer ergonomics, and YAML 1.1 migration lint
-  `yamlprims-lint/1`), which are currently verified in-tree across all four
-  bindings and `conformance/vectors/cases.jsonl` (`296` vectors).
+  I-JSON projection, reader/writer ergonomics, YAML 1.1 migration lint
+  `yamlprims-lint/1`, and native TypeScript behavioral parity), which are
+  verified in-tree across all four bindings, `conformance/vectors/cases.jsonl`
+  (`296` independently derived vectors), and the pinned 3-way
+  [`yaml-test-suite`](yaml-test-suite.md) gate (`402` cases across Rust, Go, and
+  native TypeScript).
 - Every open M1 item in [the design review](design-review.md): external corpus
   qualification of error precedence, construction-time error bounds,
   anchor-cache accounting, checked construction, wire decoding, metadata ranges,
@@ -141,16 +150,24 @@ and Go drivers); it does not close the broader M1 release gates below.
   YAML/validation/limit/lint refusal, and `2` on CLI usage or I/O errors.
   Operating-system write failures can still leave partial output on `stdout`.
 
-Published packages do not yet establish full production qualification. Still open:
-the complete native five-target MSRV/stable qualification matrix, contained
-stress with original resource budgets, bounded fuzz/mutation/Miri, phase-specific
-memory/time measurements, dependency and license audit, and package/downstream
-qualification. Logical weight limits are deterministic accounting bounds, not
-physical RSS limits. The `Profile B` pure-Go twin (`yaml/` in root `go.mod`,
-`CGO_ENABLED=0`, standard library only) and its conformance driver
-(`cmd/structcorpus-driver`) are verified against all 20 result rows of
-`conformance/pins/pin-b52fcd0.json` (`conformance/requalify.sh`) and verified for
-byte-for-byte wire, `DecodeWire` round-trip, plain-JSON, `emit_all`,
+CI runs Linux (`x86_64` and `aarch64`), macOS, and Windows core tests alongside
+Rust `1.88.0` MSRV and Go `1.21` floor gates, Rust and Go dependency/license
+audits (`make deny` via `cargo-deny` and `make vulncheck` via `govulncheck`),
+replay-only fuzz seed regression (`make fuzz-replay`), the pinned 3-way
+`yaml-test-suite` gate (`make yaml-test-suite`), and strict-CSP browser /
+`workerd` runtime gates (`make ts-runtime-gate`); local `make prepush` also runs
+leaf/stdlib dependency-graph boundary checks (`make deps-check`), and
+`make fuzz-differential` is a separate local target that runs the 3-way
+Rust/Go/TypeScript seed differential. Still open before M1 API
+freeze: Miri and mutation testing, Python dependency auditing, published fuzz
+coverage reports and continuous scheduled fuzzing, phase-specific internal
+allocation/time breakdowns, and external `structcorpus` qualification of
+post-`1.4` surfaces. Logical weight limits are
+deterministic accounting bounds, not physical RSS limits. The `Profile B` pure-Go
+twin (`yaml/` in root `go.mod`, `CGO_ENABLED=0`, standard library only) and its
+conformance driver (`cmd/structcorpus-driver`) are verified against all 20 result
+rows of `conformance/pins/pin-d04cd32.json` (`conformance/requalify.sh`) and
+verified for byte-for-byte wire, `DecodeWire` round-trip, plain-JSON, `emit_all`,
 `encode_ijson`, and `encode_lint` (`yamlprims-lint/1`) parity with the Rust core
 via `make crosscheck`. The native TypeScript implementation (`bindings/typescript/`,
 verified across Node.js, Deno, Bun, strict-CSP headless Chrome, and `workerd` via

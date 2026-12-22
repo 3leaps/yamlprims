@@ -1,8 +1,11 @@
 # Fuzzing
 
-Fuzz targets for both cores, plus a Rust/Go differential. Nothing in this
-directory is published. It is not a member of the Cargo workspace, so the
-published crates never depend on `libfuzzer-sys`.
+Fuzz targets for the Rust core and pure-Go twin, plus a three-way
+Rust/Go/TypeScript differential (`scripts/fuzz-differential.sh`, compiling
+`bindings/typescript` and running `scripts/ts-crosscheck-driver.mjs` alongside
+the Rust and Go crosscheck drivers). Nothing in this directory is published. It
+is not a member of the Cargo workspace, so the published crates never depend on
+`libfuzzer-sys`.
 
 ## Targets
 
@@ -29,7 +32,7 @@ wire fixtures in `crates/yamlprims/tests/fixtures/wire/`.
 
 ```sh
 make fuzz-replay         # every target over the committed seeds, no mutation, stable toolchains
-make fuzz-differential   # Rust/Go differential over the committed seeds
+make fuzz-differential   # Rust/Go/TypeScript differential over the committed seeds
 make fuzz-smoke          # mutating run of the Rust targets, then the differential
 ```
 
@@ -126,19 +129,22 @@ behaviour on NFS or other network filesystems is not relied on or verified.
 
 ## Driver time limits
 
-The differential sends records to each driver in chunks of 256, and each chunk
-has a time limit: `YAMLPRIMS_FUZZ_DRIVER_TIMEOUT` seconds (default 10, range 1
-to 3600) plus 0.05 s per record. A chunk that runs out of time is killed and
-split until the record that does not finish is found. That record is reported
-as `rust-driver-timeout` or `go-driver-timeout` with its input digest only. A
-batch that times out although each of its records finishes alone is reported
-as `rust-driver-chunk-timeout` or `go-driver-chunk-timeout`, naming the
-smallest such batch by its first and last record ids. A timeout is a finding,
-and no known-differences entry can suppress it.
+The differential sends records to each active driver (Rust, Go, and — unless
+disabled via `YAMLPRIMS_FUZZ_TS_DRIVER=""` — native TypeScript) in chunks of
+256, and each chunk has a time limit: `YAMLPRIMS_FUZZ_DRIVER_TIMEOUT` seconds
+(default 10, range 1 to 3600) plus 0.05 s per record. A chunk that runs out of
+time is killed and split until the record that does not finish is found. That
+record is reported as `rust-driver-timeout`, `go-driver-timeout` or
+`ts:ts-driver-timeout` with its input digest only. A batch that times out
+although each of its records finishes alone is reported as
+`rust-driver-chunk-timeout`, `go-driver-chunk-timeout` or
+`ts-driver-chunk-timeout`, naming the smallest such batch by its first and last
+record ids. A timeout is a finding, and no known-differences entry can suppress
+it.
 
 ## Known differences
 
-`known-differences.jsonl` lists Rust/Go differences that are under review.
+`known-differences.jsonl` lists cross-engine differences that are under review.
 The differential fails on any difference not listed. Each line is one JSON
 object; every field except `note` is required. This example passes the
 validator (`make test-fuzz-tooling` checks it):
@@ -149,9 +155,13 @@ validator (`make test-fuzz-tooling` checks it):
 
 - `options` is one of `default`, `ijson-default`, `merge-as-key` or
   `merge-apply`.
-- `operation` is one of `wire`, `plain`, `emit`, `ijson`, `lint` (the twins'
-  outputs differ), `rust-roundtrip` or `go-roundtrip` (a twin's wire round
-  trip differs from its own wire), `rust-driver-error` or `go-driver-error`.
+- `operation` is one of `wire`, `plain`, `emit`, `ijson`, `lint` (an engine's
+  output differs from Rust; TypeScript mismatches report as `ts:<operation>`
+  and match the same cross-engine `operation` entry when listed),
+  `rust-roundtrip` or `go-roundtrip` (a twin's wire round trip differs from its
+  own wire), `rust-driver-error` or `go-driver-error` (TypeScript round-trip
+  and driver errors report as `ts:ts-roundtrip` and `ts:ts-driver-error` and
+  cannot be suppressed).
 - `revisions` is a non-empty list of commit ids or `vX.Y.Z` tags the
   difference was observed on, and `owner` is a non-empty string.
 - `status` is `open`, `accepted` or `closed`. Only `open` and `accepted`

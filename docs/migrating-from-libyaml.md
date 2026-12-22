@@ -12,7 +12,7 @@ C-ABI drop-in for `libyaml` and does not perform comment- or formatting-preservi
 concrete syntax tree (CST) editing (see
 [ADR-0005](decisions/ADR-0005-data-layer-emitter-and-ijson-projection.md)). For
 measured behavior against other YAML loaders on hostile and YAML 1.1
-inputs, see [benchmarks.md](benchmarks.md).
+inputs, see [benchmarks/README.md](benchmarks/README.md).
 
 ---
 
@@ -27,6 +27,7 @@ inputs, see [benchmarks.md](benchmarks.md).
 | **Duplicate mapping keys** | Commonly last-wins (silently overwriting earlier entries). | Always rejected (`ErrorKind::DuplicateKey`) with both the duplicate site and `RelatedRole::FirstDefinition` span (§5.2). | Fix duplicate keys in source YAML; surfaced immediately by `yamlprims check`. |
 | **Quoted scalar coercion** | Some typed unmarshalers coerce `"8080"` → `8080` or `"true"` → `true`. | Quoted scalars are always `String` (§4.1, §8); typed deserialization never coerces strings into numbers or booleans. | Remove quotes around numeric/boolean values or change the target field type to `String`. |
 | **Unknown / custom tags** | Frequently stripped or ignored during typed unmarshaling. | Retained on `Node` trees (`UnknownTags::Preserve`) and rejected by typed / plain / I-JSON projections unless handled explicitly (§8, §11.3, §11.6). | Use lossless `load` / `Load` when inspecting custom tags, or strip/migrate tags before plain projection. |
+| **Unknown Go struct fields** | `gopkg.in/yaml.v3` `Unmarshal` silently drops unmapped keys unless `Decoder.KnownFields(true)` is set. | Go `yaml.Unmarshal` and `UnmarshalReader` always reject unknown keys (`ErrorKindUnknownField` at the key's span); Rust `serde` follows the target type's `#[serde(deny_unknown_fields)]` attribute. | Audit real inputs against target Go structs before switching; model allowed extra/version fields explicitly on a wire struct (or decode `any` / `Document`) while keeping unintended keys rejected. |
 | **Stream & alias budgets** | Readers and alias expansion are typically unbounded by default. | Enforced before materialization (`max_input_bytes: 8 MiB`, `max_depth: 128`, `max_nodes: 250,000`, `max_expanded_nodes: 100,000`, `max_owned_bytes: 64 MiB`, etc.; §6). They are size and memory budgets, not a time limit. | Customize `Options.limits` / `EmitOptions.limits` when legitimate inputs exceed default budgets. For untrusted input, also apply a time limit of your own (for example, load in a worker process with a deadline). |
 
 ---
@@ -120,11 +121,18 @@ out, err := yaml.Marshal(&cfg)
   `yaml.MarshalWriter(w, &cfg)` (buffered until `EmitLimits` validation succeeds
   so failed emissions write zero bytes).
 - **Struct tags:** `yaml:"name,omitempty"` and `yaml:"-"` are honored on struct
-  fields.
+  fields. Note that a key matching a `yaml:"-"` field (or any key omitted from
+  the target struct) returns `ErrorKindUnknownField` rather than being silently
+  discarded as in default `yaml.v3` `Unmarshal`; when an input file carries
+  known metadata or schema-version fields that the domain struct omits, decode
+  into an explicit wire struct that models those fields (or into `any` /
+  `Document`) and project afterward.
 
 ### TypeScript (`js-yaml` → `@3leaps/yamlprims`)
 
-`@3leaps/yamlprims` runs in a zero-import WebAssembly sandbox and exposes
+`@3leaps/yamlprims` (`v0.5.0+`, [ADR-0006](decisions/ADR-0006-native-typescript-implementation.md))
+is a zero-dependency native TypeScript implementation (`v0.4.0` was the
+WebAssembly build) and exposes
 `parse`, `parseAll`, `stringify`, and `stringifyAll` alongside the lossless
 `Document` / `Node` API (`load`, `loadAll`, `dump`, `dumpAll`).
 
@@ -228,6 +236,13 @@ and features:
   preserved on lossless `Node` trees (`UnknownTags::Preserve`) and refused on
   typed, plain, and I-JSON projections (`UnknownTag` / `Type`). No arbitrary
   tag constructors or object-instantiation hooks exist.
+- **Silent dropping of unknown struct fields in Go `Unmarshal`:** whereas
+  `gopkg.in/yaml.v3` `Unmarshal` ignores unmapped mapping keys unless
+  `KnownFields(true)` is enabled, `yamlprims` Go `Unmarshal` and
+  `UnmarshalReader` always fail closed with `ErrorKindUnknownField` (`unknown_field`).
+  Callers cannot use `Unmarshal` as an unchecked partial projection over wider
+  documents without modeling the permitted fields on a wire struct or loading a
+  generic value tree.
 - **UTF-16 and UTF-32 input:** only UTF-8 is accepted (with an optional leading
   UTF-8 BOM).
 - **Streaming / event-driven parsing:** loading materializes bounded document
