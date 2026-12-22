@@ -5,7 +5,7 @@ starting with the contract.**
 
 The repository contains the [specification](docs/spec/yamlprims-spec.md),
 [build specification](docs/build-spec.md), [decision records](docs/decisions/README.md),
-the `Profile B` Rust (`crates/yamlprims`, `yamlprims` on crates.io), pure-Go (`github.com/3leaps/yamlprims/yaml`), and native TypeScript (`bindings/typescript/`, `@3leaps/yamlprims` on npm) implementations, the Python `PyO3/maturin` (`bindings/python/`, `yamlprims` on PyPI) binding, and the [CLI](crates/yamlprims-cli/README.md). See [implementation status](docs/implementation.md), the [v0.5.0 release notes](docs/releases/v0.5.0.md), the [`yaml-test-suite` results](docs/yaml-test-suite.md), the [libyaml migration guide](docs/migrating-from-libyaml.md), and the [containment and workload evidence](docs/benchmarks.md) for current coverage
+the `Profile B` Rust (`crates/yamlprims`, `yamlprims` on crates.io), pure-Go (`github.com/3leaps/yamlprims/yaml`), and native TypeScript (`bindings/typescript/`, `@3leaps/yamlprims` on npm) implementations, the Python `PyO3/maturin` (`bindings/python/`, `yamlprims` on PyPI) binding, and the [CLI](crates/yamlprims-cli/README.md). See [implementation status](docs/implementation.md), the [v0.5.1 release notes](docs/releases/v0.5.1.md), the [`yaml-test-suite` results](docs/yaml-test-suite.md), the [libyaml migration guide](docs/migrating-from-libyaml.md), and the [benchmarks and containment evidence](docs/benchmarks/README.md) for current coverage
 and remaining work.
 
 ## What we are building
@@ -28,7 +28,7 @@ The Rust implementation uses `granit-parser` as its internal event source; the p
 ## Status and participation
 
 Current specification: [Revision 1.9](docs/spec/yamlprims-spec.md)
-(`SPEC_VERSION` `1.9`; `v0.5.0` implements the full revision `1.9` contract
+(`SPEC_VERSION` `1.9`; `v0.5.1` implements the full revision `1.9` contract
 across Rust, pure Go, native TypeScript per
 [ADR-0006](docs/decisions/ADR-0006-native-typescript-implementation.md),
 Python, and the CLI). Latest tagged specification:

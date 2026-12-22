@@ -8,6 +8,19 @@ and package releases adhere to [Semantic Versioning](https://semver.org/spec/v2.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-22
+
+Documentation and benchmark-evidence patch release with no engine or binding runtime changes from `v0.5.0` (`SPEC_VERSION` `1.9`). See [docs/releases/v0.5.1.md](docs/releases/v0.5.1.md).
+
+### Added
+
+- Organized benchmark and containment reports by measured release under `docs/benchmarks/README.md`, `docs/benchmarks/v0.5.0/README.md`, and `docs/benchmarks/v0.3.0/README.md` (retaining `docs/benchmarks.md` as a pointer), and published `docpresser` `v0.3.0` within-language repeat-loop load throughput (`Q1`, `Median`, `Q3`, `IQR MiB/s`), whole-child peak RSS, fixture/driver SHA-256 digests, and raw per-sample timings (`docs/benchmarks/v0.5.0/load.ndjson`, 72 trials × 21 loads) across `1`, `4`, and `8 MiB` `k8s`, `openapi`, and `wide` workloads for Rust, Go, and native TypeScript on Node.js, with stated comparison limits and tag-pinned reproduction steps.
+
+### Changed
+
+- Documented Go `yaml.Unmarshal` / `UnmarshalReader` strict unknown-field rejection (`ErrorKindUnknownField`) and updated the TypeScript section for `v0.5.0+` native TypeScript in `docs/migrating-from-libyaml.md`.
+- Reconciled `SPEC_VERSION` `1.9`, `conformance/pins/pin-d04cd32.json` (`structcorpus` `v0.1.0`), and shipped CI gates in `docs/implementation.md`, and updated `fuzz/README.md` for the three-way Rust/Go/TypeScript differential.
+
 ## [0.5.0] - 2026-12-20
 
 Replaces the WebAssembly build behind `@3leaps/yamlprims` with a native TypeScript implementation per [ADR-0006](docs/decisions/ADR-0006-native-typescript-implementation.md) and specification revision `1.9`. See [docs/releases/v0.5.0.md](docs/releases/v0.5.0.md) for breaking changes, conformance vector counts, and benchmark comparisons.
@@ -167,7 +180,10 @@ The library contract is still `spec-v1.6`; the in-tree specification text is the
 - Conformance qualification against `conformance/pins/pin-c8b7421.json` (`structcorpus` `c8b7421b9e2473a9a7f37d04e3acfd5f552a2f99`, 19 profile rows across `spec-v1.0` through `spec-v1.4`, `61,360` corpus cases / `90,982` expectations) and 154 in-repo differential conformance vectors (`conformance/vectors/cases.jsonl`).
 - Dual-track signed release, packaging, and provenance verification workflows and scripts (`.github/workflows/release.yml`, `.github/workflows/crates-verify.yml`, `.github/workflows/registry-publish.yml`, `scripts/release-*.sh`, `scripts/release-*.py`, `scripts/check-packages.sh`, `scripts/deps-check.sh`, `scripts/doctor.py`) supporting OpenPGP + Minisign release signing, zero-compile `crates.io` publication, and OIDC Trusted Publishing with PyPI PEP 740 and npm Sigstore provenance verification.
 
-[Unreleased]: https://github.com/3leaps/yamlprims/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/3leaps/yamlprims/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/3leaps/yamlprims/compare/v0.5.0...v0.5.1
+[0.5.0]: https://github.com/3leaps/yamlprims/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/3leaps/yamlprims/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/3leaps/yamlprims/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/3leaps/yamlprims/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/3leaps/yamlprims/compare/v0.2.1...v0.2.2
