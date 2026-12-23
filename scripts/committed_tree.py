@@ -12,7 +12,7 @@ import subprocess
 def committed(root, ref):
     """Yield (path, mode, bytes) for every blob in the tree at REF."""
     listing = subprocess.run(
-        ["git", "-C", str(root), "ls-tree", "-r", "-z", "--full-tree", ref],
+        ["git", "--no-replace-objects", "-C", str(root), "ls-tree", "-r", "-z", "--full-tree", ref],
         capture_output=True, check=True,
     ).stdout
     entries = []
@@ -26,7 +26,7 @@ def committed(root, ref):
     if not entries:
         return
     batch = subprocess.run(
-        ["git", "-C", str(root), "cat-file", "--batch"],
+        ["git", "--no-replace-objects", "-C", str(root), "cat-file", "--batch"],
         input=b"".join(oid.encode() + b"\n" for _, _, oid in entries),
         capture_output=True, check=True,
     ).stdout

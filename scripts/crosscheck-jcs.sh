@@ -24,7 +24,7 @@ if [ ! -d "${corpus_root}/.git" ] && [ ! -f "${corpus_root}/.git" ]; then
   exit 0
 fi
 
-if ! git -C "${corpus_root}" cat-file -e "${expected_commit}^{commit}" 2>/dev/null; then
+if ! git --no-replace-objects -C "${corpus_root}" cat-file -e "${expected_commit}^{commit}" 2>/dev/null; then
   if [ "${YAMLPRIMS_REQUIRE_JCS_CORPUS:-0}" = "1" ]; then
     echo "crosscheck-jcs: commit ${expected_commit} not found in ${corpus_root}" >&2
     exit 1
@@ -41,9 +41,9 @@ fi
 work="$(mktemp -d "${TMPDIR:-/tmp}/yamlprims-jcs.XXXXXX")"
 trap 'rm -rf "${work}"' EXIT
 
-# Export the immutable pinned commit tree rather than reading a mutable working tree.
+# Export the immutable pinned commit tree (with replacement refs disabled).
 mkdir "${work}/corpus"
-"${python}" -I -B "${root}/scripts/export-committed-tree.py" "${corpus_root}" "${expected_commit}" "${work}/corpus" >/dev/null
+GIT_NO_REPLACE_OBJECTS=1 "${python}" -I -B "${root}/scripts/export-committed-tree.py" "${corpus_root}" "${expected_commit}" "${work}/corpus" >/dev/null
 
 cargo build --quiet --locked -p yamlprims --example structcorpus >/dev/null
 rust_driver="${CARGO_TARGET_DIR:-${root}/target}/debug/examples/structcorpus"
@@ -117,6 +117,17 @@ corpus = Path(sys.argv[1])
 expected_commit, rust_drv, go_drv, ts_drv = sys.argv[2:6]
 cases_path, profiles_dir = structcorpus_layout(corpus)
 corpus_resolved = corpus.resolve()
+
+expected_manifest_sha256 = {
+    corpus / "manifests/formats.json": "8680790dfd82a304a67c778b2708ff9aa1be3446c16768c217f44244289e5011",
+    cases_path: "73b18e4c17a572dd67619ad985fc88e1842a3b0b7cced0ecde33536a91852b99",
+    profiles_dir / "jcs-rfc8785-v0.r1.json": "193c1f9513b7b6f103cec5a77ef9cd18e8c13b3fc39dc46eea0a49c2e36ea317",
+    profiles_dir / "jcs-rfc8785-v0-merge-apply.r1.json": "efd2ced2a931c5e7e08886d38903029973137353df8dfb1ad8695553debeaf70",
+}
+for mpath, want_sha in expected_manifest_sha256.items():
+    got_sha = hashlib.sha256(mpath.read_bytes()).hexdigest()
+    if got_sha != want_sha:
+        sys.exit(f"crosscheck-jcs: manifest digest mismatch for {mpath.name}: got {got_sha}, want {want_sha}")
 
 profiles = {}
 for name in ("jcs-rfc8785-v0.r1.json", "jcs-rfc8785-v0-merge-apply.r1.json"):
