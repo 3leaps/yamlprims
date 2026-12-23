@@ -3,6 +3,8 @@ package yaml
 import (
 	"encoding/binary"
 	"fmt"
+	"math"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -280,5 +282,179 @@ func TestSipHasherChunkedEquivalence(t *testing.T) {
 				t.Fatalf("sipHasher mismatch align=%d len=%d: got %016x want %016x", align, strLen, g, w)
 			}
 		}
+	}
+}
+
+func padYAMLMappingEntries(n int) string {
+	var sb strings.Builder
+	for i := 0; i < n; i++ {
+		fmt.Fprintf(&sb, "pad_%d: %d\n", i, i)
+	}
+	return sb.String()
+}
+
+func TestMappingDuplicateRefusalLinearAndIndexedRegimes(t *testing.T) {
+	// Exercise duplicate-key refusal across both linear (<=8) and indexed (>8)
+	// regimes, including signed-zero float key folding (0.0 vs -0.0).
+	pairs := [][2]string{
+		{"0.0", "-0.0"},
+		{"[0.0]", "[-0.0]"},
+		{"{a: 0.0}", "{a: -0.0}"},
+		{"1", "0x1"},
+		{"a", "\"a\""},
+		{"~", "null"},
+		{"true", "True"},
+		{"1e3", "1000.0"},
+	}
+	for _, pad := range []int{0, 3, 7, 8, 9, 40} {
+		prefix := padYAMLMappingEntries(pad)
+		for _, p := range pairs {
+			src := prefix + p[0] + ": x\n" + p[1] + ": y\n"
+			_, err := LoadAllBytes([]byte(src), DefaultOptions())
+			if err == nil || err.Kind != ErrorKindDuplicateKey {
+				t.Fatalf("pad=%d keys=%q/%q: expected ErrorKindDuplicateKey, got %v", pad, p[0], p[1], err)
+			}
+		}
+	}
+}
+
+func TestMappingIndexThresholdInvariant(t *testing.T) {
+	// Verify that every Mapping above mappingLinearThreshold carries a live hash
+	// index across insert growth, Clone, value-copy detach, and loaded views.
+	assertIndexed := func(label string, m *Mapping) {
+		t.Helper()
+		if m.Len() > mappingLinearThreshold && (m.state == nil || m.state.buckets == nil) {
+			t.Fatalf("%s: len=%d exceeds threshold %d without buckets index", label, m.Len(), mappingLinearThreshold)
+		}
+	}
+
+	m := NewMappingWithCapacity(4)
+	for i := 0; i < 30; i++ {
+		if err := m.InsertNew(NewSyntheticNode(StringValue(fmt.Sprintf("k%d", i))), NewSyntheticNode(NullValue())); err != nil {
+			t.Fatalf("insert %d: %v", i, err)
+		}
+		assertIndexed("insert", m)
+	}
+
+	cl := m.Clone()
+	assertIndexed("clone", cl)
+
+	cp := *m
+	if err := cp.InsertNew(NewSyntheticNode(StringValue("extra")), NewSyntheticNode(NullValue())); err != nil {
+		t.Fatalf("value-copy insert: %v", err)
+	}
+	assertIndexed("value-copy-detach", &cp)
+
+	cpDup := *m
+	if dupErr := cpDup.InsertNew(NewSyntheticNode(StringValue("k3")), NewSyntheticNode(NullValue())); dupErr == nil || dupErr.Kind != InsertErrorDuplicate {
+		t.Fatalf("value-copy duplicate insert: expected InsertErrorDuplicate, got %+v", dupErr)
+	}
+	assertIndexed("value-copy-dup-detach", &cpDup)
+
+	doc, err := LoadBytes([]byte(padYAMLMappingEntries(20)), DefaultOptions())
+	if err != nil {
+		t.Fatalf("LoadBytes(20): %v", err)
+	}
+	lm, ok := doc.IntoRoot().Value().AsMapping()
+	if !ok {
+		t.Fatalf("expected mapping root")
+	}
+	assertIndexed("loaded-view", lm)
+	if err := lm.InsertNew(NewSyntheticNode(StringValue("extra")), NewSyntheticNode(NullValue())); err != nil {
+		t.Fatalf("loaded-view detach insert: %v", err)
+	}
+	assertIndexed("loaded-view-detach", lm)
+
+	handles := []struct {
+		name string
+		m    *Mapping
+		dup  string
+	}{
+		{"m", m, "k3"},
+		{"clone", cl, "k3"},
+		{"copy", &cp, "k3"},
+		{"loaded", lm, "pad_3"},
+	}
+	for _, h := range handles {
+		if dupErr := h.m.InsertNew(NewSyntheticNode(StringValue(h.dup)), NewSyntheticNode(NullValue())); dupErr == nil || dupErr.Kind != InsertErrorDuplicate {
+			t.Fatalf("%s: expected duplicate refusal for %q, got %+v", h.name, h.dup, dupErr)
+		}
+	}
+}
+
+func TestMappingDistinctStringKeySpread(t *testing.T) {
+	// Pin that distinct string keys disperse across 64-bit SipHash buckets rather
+	// than degenerating into the collision overflow chain.
+	m := NewMapping()
+	for i := 0; i < 20000; i++ {
+		if err := m.InsertNew(NewSyntheticNode(StringValue(fmt.Sprintf("key-%d", i))), NewSyntheticNode(NullValue())); err != nil {
+			t.Fatalf("insert %d: %v", i, err)
+		}
+	}
+	overflowCount := 0
+	for _, idxs := range m.state.overflow {
+		overflowCount += len(idxs)
+	}
+	if overflowCount > 2 {
+		t.Fatalf("excessive hash collisions across 20000 distinct keys: overflowCount=%d", overflowCount)
+	}
+}
+
+func TestScalarFloatNaNKeyEqAndCanonicalClone(t *testing.T) {
+	nanA := FloatValue(math.NaN())
+	nanPayload := Value{kind: ValueKindFloat, f: math.Float64frombits(0x7ff8000000000123)}
+	if KeyEq(nanA, nanA) || KeyEq(nanA, nanPayload) {
+		t.Fatalf("KeyEq must return false for NaN == NaN")
+	}
+	clonedNaN := nanPayload.Clone()
+	fNaN, ok := clonedNaN.AsFloat()
+	if !ok || math.Float64bits(fNaN) != 0x7ff8000000000000 {
+		t.Fatalf("expected canonical NaN bits 0x7ff8000000000000, got %#016x (ok=%v)", math.Float64bits(fNaN), ok)
+	}
+	negZero := FloatValue(math.Copysign(0, -1))
+	clonedNegZero := negZero.Clone()
+	fNZ, ok := clonedNegZero.AsFloat()
+	if !ok || math.Float64bits(fNZ) != 0x8000000000000000 {
+		t.Fatalf("expected -0.0 sign bit preserved on Clone, got %#016x", math.Float64bits(fNZ))
+	}
+}
+
+func TestMultilineFlowKeyIndentationAndLintEventEndSpans(t *testing.T) {
+	// Multiline flow mapping key after prior tokens have advanced s.tokenHead > 0.
+	opts := DefaultOptions()
+	opts.MergeKeys = MergeKeysApply
+	validMultiline := "base: &b {a: 1}\nout: {<<: *b,\n  b\n  : 2}\n"
+	doc, err := LoadBytes([]byte(validMultiline), opts)
+	if err != nil {
+		t.Fatalf("expected valid multiline flow key to load, got %v", err)
+	}
+	rootMap, _ := doc.IntoRoot().Value().AsMapping()
+	outNode, ok := rootMap.Get("out")
+	if !ok {
+		t.Fatalf("missing out key")
+	}
+	outMap, _ := outNode.Value().AsMapping()
+	if outMap.Len() != 2 {
+		t.Fatalf("expected 2 merged entries in out, got %d", outMap.Len())
+	}
+
+	// Under-indented multiline flow key with anchor/tag at column <= blockIndent (2) must be refused.
+	underIndented := "parent:\n  base: 1\n  out: {a: 1,\n  &ak\n    b\n    : 2}\n"
+	if _, err := LoadBytes([]byte(underIndented), DefaultOptions()); err == nil || err.Kind != ErrorKindSyntax {
+		t.Fatalf("expected syntax error on under-indented multiline flow key, got %v", err)
+	}
+
+	// LintYAML11Bytes + merge error on "{<<: 42}\n" exercises implicit document-end event span tracking.
+	lintRes, lerr := LintYAML11Bytes([]byte("{<<: 42}\n"), DefaultOptions())
+	if lerr != nil {
+		t.Fatalf("LintYAML11Bytes({<<: 42}): %v", lerr)
+	}
+	if len(lintRes.Diagnostics) != 1 || lintRes.Diagnostics[0].Code != LintCodeYAML11MergeKey {
+		t.Fatalf("unexpected lint diagnostics: %+v", lintRes.Diagnostics)
+	}
+	mergeOpts := DefaultOptions()
+	mergeOpts.MergeKeys = MergeKeysApply
+	if _, merr := LoadBytes([]byte("{<<: 42}\n"), mergeOpts); merr == nil || merr.Kind != ErrorKindMergeSource {
+		t.Fatalf("expected ErrorKindMergeSource on {<<: 42} under MergeKeysApply, got %v", merr)
 	}
 }

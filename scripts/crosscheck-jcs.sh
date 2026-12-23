@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Verify four-way byte-for-byte cross-binding agreement (Rust, pure Go, native
-# TypeScript, and installed Python abi3 wheel) across the 75 jcs-rfc8785-v0
-# YAML projection cases in a pinned structcorpus checkout.
+# TypeScript, and installed Python cp310-abi3 wheel) across the 75
+# jcs-rfc8785-v0 YAML projection cases exported from a pinned structcorpus
+# commit object.
 #
 # This check verifies cross-binding agreement only; it makes no conformance claim.
 set -euo pipefail
@@ -16,25 +17,33 @@ expected_commit="5421b5b1bcb26c817d42c52df4ea6fd99e598ca0"
 
 if [ ! -d "${corpus_root}/.git" ] && [ ! -f "${corpus_root}/.git" ]; then
   if [ "${YAMLPRIMS_REQUIRE_JCS_CORPUS:-0}" = "1" ]; then
-    echo "crosscheck-jcs: required structcorpus checkout not found at ${corpus_root}" >&2
+    echo "crosscheck-jcs: required structcorpus repository not found at ${corpus_root}" >&2
     exit 1
   fi
-  echo "[skip] crosscheck-jcs: structcorpus checkout not present"
+  echo "[skip] crosscheck-jcs: structcorpus repository not present"
   exit 0
 fi
 
-actual_commit="$(git -C "${corpus_root}" rev-parse HEAD 2>/dev/null || true)"
-if [ "${actual_commit}" != "${expected_commit}" ]; then
+if ! git -C "${corpus_root}" cat-file -e "${expected_commit}^{commit}" 2>/dev/null; then
   if [ "${YAMLPRIMS_REQUIRE_JCS_CORPUS:-0}" = "1" ]; then
-    echo "crosscheck-jcs: expected structcorpus ${expected_commit}, found ${actual_commit:-none}" >&2
+    echo "crosscheck-jcs: commit ${expected_commit} not found in ${corpus_root}" >&2
     exit 1
   fi
-  echo "[skip] crosscheck-jcs: structcorpus HEAD (${actual_commit:-none}) != pinned ${expected_commit}"
+  echo "[skip] crosscheck-jcs: structcorpus commit ${expected_commit} not present in local git objects"
   exit 0
 fi
+
+"${python}" -I -c 'import sys; sys.exit(sys.version_info < (3, 10))' || {
+  echo "crosscheck-jcs: Python 3.10 or later required" >&2
+  exit 1
+}
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/yamlprims-jcs.XXXXXX")"
 trap 'rm -rf "${work}"' EXIT
+
+# Export the immutable pinned commit tree rather than reading a mutable working tree.
+mkdir "${work}/corpus"
+"${python}" -I -B "${root}/scripts/export-committed-tree.py" "${corpus_root}" "${expected_commit}" "${work}/corpus" >/dev/null
 
 cargo build --quiet --locked -p yamlprims --example structcorpus >/dev/null
 rust_driver="${CARGO_TARGET_DIR:-${root}/target}/debug/examples/structcorpus"
@@ -47,7 +56,6 @@ ts_driver="${root}/scripts/ts-crosscheck-driver.mjs"
 
 "${python}" -I -m venv "${work}/venv"
 venv_python="${work}/venv/bin/python"
-[ -x "${venv_python}" ] || venv_python="${work}/venv/Scripts/python.exe"
 "${venv_python}" -I -m pip install --quiet --disable-pip-version-check --require-hashes \
   --only-binary :all: -r config/python-build-requirements.txt
 
@@ -63,9 +71,18 @@ wheels=("${work}"/wheels/yamlprims-*.whl)
   echo "crosscheck-jcs: expected one built wheel" >&2
   exit 1
 }
+case "${wheels[0]##*/}" in
+  *-cp310-abi3-*) ;;
+  *) echo "crosscheck-jcs: wheel is not abi3 for 3.10: ${wheels[0]##*/}" >&2; exit 1 ;;
+esac
+"${venv_python}" -I scripts/host-path-check.py "${wheels[0]}" \
+  "${here}" "${cargo_home}" "${rustup_home}" "${HOME}" || {
+  echo "crosscheck-jcs: wheel embeds a build-host path" >&2
+  exit 1
+}
 "${venv_python}" -I -m pip install --quiet --disable-pip-version-check --no-index --no-deps "${wheels[0]}"
 
-"${venv_python}" -I - "${corpus_root}" "${expected_commit}" "${rust_driver}" "${go_driver}" "${ts_driver}" <<'PY'
+"${venv_python}" -I - "${work}/corpus" "${expected_commit}" "${rust_driver}" "${go_driver}" "${ts_driver}" <<'PY'
 import hashlib
 import json
 import subprocess
@@ -73,15 +90,33 @@ import sys
 from pathlib import Path
 import yamlprims as yp
 
+
+def structcorpus_layout(src: Path):
+    reg = src / "manifests/formats.json"
+    doc = json.loads(reg.read_text(encoding="utf-8"))
+    if not isinstance(doc, dict) or doc.get("schema_version") != "formats/v1":
+        raise ValueError(f"{reg}: unsupported schema_version")
+    formats = doc.get("formats")
+    entry = formats.get("yaml") if isinstance(formats, dict) else None
+    if not isinstance(entry, dict):
+        raise ValueError(f"{reg}: no yaml format entry")
+    root = src.resolve()
+    out = []
+    for key in ("cases", "profiles", "span_conventions"):
+        rel = entry.get(key)
+        if not isinstance(rel, str) or not rel or rel.startswith("/") or "\\" in rel or ":" in rel or any(p in ("", ".", "..") for p in rel.split("/")):
+            raise ValueError(f"{reg}: yaml.{key}: {rel!r} is not a normalized repository-relative path")
+        p = src / rel
+        if p.exists() and root not in p.resolve().parents:
+            raise ValueError(f"{reg}: yaml.{key}: {rel} resolves outside the source directory")
+        out.append(p)
+    return out[0], out[1]
+
+
 corpus = Path(sys.argv[1])
 expected_commit, rust_drv, go_drv, ts_drv = sys.argv[2:6]
-
-reg = json.loads((corpus / "manifests/formats.json").read_text(encoding="utf-8"))
-if reg.get("schema_version") != "formats/v1":
-    sys.exit("crosscheck-jcs: unsupported formats.json schema_version")
-yaml_entry = reg["formats"]["yaml"]
-cases_path = corpus / yaml_entry["cases"]
-profiles_dir = corpus / yaml_entry["profiles"]
+cases_path, profiles_dir = structcorpus_layout(corpus)
+corpus_resolved = corpus.resolve()
 
 profiles = {}
 for name in ("jcs-rfc8785-v0.r1.json", "jcs-rfc8785-v0-merge-apply.r1.json"):
@@ -96,7 +131,13 @@ for line in cases_path.read_text(encoding="utf-8").split("\n"):
     c = json.loads(line)
     if c.get("format") != "yaml" or "canonical" not in c.get("expectations", {}):
         continue
-    raw = (corpus / c["input"]["path"]).read_bytes()
+    rel_inp = c["input"]["path"]
+    if not isinstance(rel_inp, str) or not rel_inp or rel_inp.startswith("/") or "\\" in rel_inp or ":" in rel_inp or any(p in ("", ".", "..") for p in rel_inp.split("/")):
+        sys.exit(f"crosscheck-jcs: {c['id']}: unnormalized input path {rel_inp!r}")
+    inp_path = (corpus / rel_inp).resolve()
+    if corpus_resolved not in inp_path.parents:
+        sys.exit(f"crosscheck-jcs: {c['id']}: input path escapes corpus tree")
+    raw = inp_path.read_bytes()
     if len(raw) != c["input"]["bytes"]:
         sys.exit(f"crosscheck-jcs: {c['id']}: input byte count mismatch")
     if hashlib.sha256(raw).hexdigest() != c["input"]["sha256"]:
