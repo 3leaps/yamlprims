@@ -752,8 +752,8 @@ func GateBytes(input []byte, opts Options) (string, int, *Error) {
 		body = input[3:]
 		bom = 3
 	}
-	validUpTo, errLen, ok := validateUTF8(body)
-	if !ok {
+	if !utf8.Valid(body) {
+		validUpTo, errLen, _ := validateUTF8(body)
 		loc := ScanLocation(body[:validUpTo], bom)
 		err := newSourceError(ErrorKindInvalidUtf8, loc, "input is not valid UTF-8")
 		err.InvalidUtf8Len = errLen
