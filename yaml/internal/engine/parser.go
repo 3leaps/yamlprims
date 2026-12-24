@@ -97,24 +97,27 @@ const (
 )
 
 type parser struct {
-	scanner                *scanner
-	blockNestingLimit      int
-	blockLevel             int
-	states                 []parserState
-	state                  parserState
-	token                  *queuedToken
-	currentEvent           *Event
-	currentSpan            rawSpan
-	currentError           *scanError
-	pendingKeyIndent       int
-	hasPendingKeyIndent    bool
-	pendingEmptyScalarSpan *rawSpan
-	lastNonCommentEventEnd *Marker
-	anchors                map[string]int
-	anchorIDCount          int
-	tags                   map[string]string
-	streamEndEmitted       bool
-	keepTags               bool
+	scanner                   *scanner
+	blockNestingLimit         int
+	blockLevel                int
+	states                    []parserState
+	state                     parserState
+	token                     queuedToken
+	hasToken                  bool
+	currentEvent              *Event
+	currentSpan               rawSpan
+	currentError              *scanError
+	pendingKeyIndent          int
+	hasPendingKeyIndent       bool
+	pendingEmptyScalarSpan    rawSpan
+	hasPendingEmptyScalarSpan bool
+	lastNonCommentEventEnd    Marker
+	hasLastNonCommentEventEnd bool
+	anchors                   map[string]int
+	anchorIDCount             int
+	tags                      map[string]string
+	streamEndEmitted          bool
+	keepTags                  bool
 }
 
 func newParser(src string, nativeDepth int) *parser {
@@ -176,26 +179,27 @@ func (p *parser) applyPendingKeyIndent(ev Event, span rawSpan) (Event, rawSpan) 
 }
 
 func (p *parser) rememberNonCommentEventEnd(ev Event, span rawSpan) (Event, rawSpan) {
-	end := span.end
-	p.lastNonCommentEventEnd = &end
+	p.lastNonCommentEventEnd = span.end
+	p.hasLastNonCommentEventEnd = true
 	return ev, span
 }
 
 func (p *parser) peekToken() (*queuedToken, *scanError) {
-	if p.token == nil {
+	if !p.hasToken {
 		tok, err := p.scanNextToken()
 		if err != nil {
 			return nil, err
 		}
 		p.token = tok
+		p.hasToken = true
 	}
-	return p.token, nil
+	return &p.token, nil
 }
 
-func (p *parser) scanNextToken() (*queuedToken, *scanError) {
+func (p *parser) scanNextToken() (queuedToken, *scanError) {
 	tok, ok, err := p.scanner.nextQueuedToken()
 	if err != nil {
-		return nil, err
+		return queuedToken{}, err
 	}
 	if !ok {
 		panic("scanner ended before parser consumed stream-end token")
@@ -204,16 +208,18 @@ func (p *parser) scanNextToken() (*queuedToken, *scanError) {
 }
 
 func (p *parser) fetchToken() queuedToken {
-	if p.token == nil {
+	if !p.hasToken {
 		panic("fetchToken needs to be preceded by peekToken")
 	}
-	tok := *p.token
-	p.token = nil
+	tok := p.token
+	p.token = queuedToken{}
+	p.hasToken = false
 	return tok
 }
 
 func (p *parser) skip() {
-	p.token = nil
+	p.token = queuedToken{}
+	p.hasToken = false
 }
 
 func (p *parser) popState() {
@@ -445,8 +451,8 @@ func (p *parser) documentContent() (Event, rawSpan, *scanError) {
 		tokenDocumentStart, tokenDocumentEnd, tokenStreamEnd:
 		p.popState()
 		span := emptyRawSpan(tok.span.start)
-		if p.lastNonCommentEventEnd != nil {
-			span = emptyRawSpan(*p.lastNonCommentEventEnd)
+		if p.hasLastNonCommentEventEnd {
+			span = emptyRawSpan(p.lastNonCommentEventEnd)
 		}
 		return emptyScalar(), span, nil
 	default:
@@ -466,8 +472,8 @@ func (p *parser) documentEnd() (Event, rawSpan, *scanError) {
 		explicitEnd = true
 		span = tok.span
 		p.skip()
-	} else if p.lastNonCommentEventEnd != nil {
-		span = emptyRawSpan(*p.lastNonCommentEventEnd)
+	} else if p.hasLastNonCommentEventEnd {
+		span = emptyRawSpan(p.lastNonCommentEventEnd)
 	} else {
 		span = emptyRawSpan(tok.span.start)
 	}
@@ -590,8 +596,8 @@ func (p *parser) parseNode(block, indentlessSequence bool) (Event, rawSpan, *sca
 			return Event{}, rawSpan{}, err
 		}
 		p.skip()
-		cp := mark
-		p.pendingEmptyScalarSpan = &cp
+		p.pendingEmptyScalarSpan = mark
+		p.hasPendingEmptyScalarSpan = true
 		p.state = stateIndentlessSequenceEntryNode
 		return Event{
 			Kind:           EventSequenceStart,
@@ -890,8 +896,12 @@ func (p *parser) indentlessSequenceEntry() (Event, rawSpan, *scanError) {
 }
 
 func (p *parser) indentlessSequenceEntryNode() (Event, rawSpan, *scanError) {
-	mark := *p.pendingEmptyScalarSpan
-	p.pendingEmptyScalarSpan = nil
+	if !p.hasPendingEmptyScalarSpan {
+		panic("indentlessSequenceEntryNode called without pendingEmptyScalarSpan")
+	}
+	mark := p.pendingEmptyScalarSpan
+	p.pendingEmptyScalarSpan = rawSpan{}
+	p.hasPendingEmptyScalarSpan = false
 	return p.indentlessSequenceEntryNodeWithEmptySpan(mark)
 }
 

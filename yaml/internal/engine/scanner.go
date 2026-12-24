@@ -11,6 +11,9 @@ const (
 	simpleKeyMaxLookahead      = 1024
 	maxDirectiveBytes          = 1024
 	maxReservedDirectiveParams = 16
+	tokenQueueFrontSlack       = 2
+	tokenQueueInitCap          = 16
+	tokenQueueCompactThreshold = 32
 )
 
 type flowMarker struct {
@@ -68,6 +71,7 @@ type scanner struct {
 	strictIndentation          bool
 	mark                       Marker
 	tokens                     []queuedToken
+	tokenHead                  int
 	err                        *scanError
 	streamStartProduced        bool
 	streamEndProduced          bool
@@ -100,7 +104,8 @@ func newScanner(src string, nativeDepth int) *scanner {
 		blockNestingLimit:         nativeDepth,
 		strictIndentation:         true,
 		mark:                      newMarker(0, true, 0, 1, 0),
-		tokens:                    make([]queuedToken, 0, 64),
+		tokens:                    make([]queuedToken, tokenQueueFrontSlack, tokenQueueInitCap),
+		tokenHead:                 tokenQueueFrontSlack,
 		documentPrefixAllowed:     true,
 		adjacentValueAllowedAt:    0,
 		simpleKeyAllowed:          true,
@@ -155,36 +160,57 @@ func (s *scanner) promoteFlowScalarBufToOwned(startMark Marker, buf *flowScalarB
 	return nil
 }
 
-func (s *scanner) nextQueuedToken() (*queuedToken, bool, *scanError) {
+func (s *scanner) queueLen() int {
+	return len(s.tokens) - s.tokenHead
+}
+
+func (s *scanner) nextQueuedToken() (queuedToken, bool, *scanError) {
 	if s.err != nil {
-		return nil, false, nil
+		return queuedToken{}, false, nil
 	}
 	if s.streamEndProduced {
-		return nil, false, nil
+		return queuedToken{}, false, nil
 	}
 	if !s.tokenAvailable {
 		if err := s.fetchMoreTokens(); err != nil {
 			s.err = err
-			return nil, false, err
+			return queuedToken{}, false, err
 		}
 	}
-	if len(s.tokens) == 0 {
-		return nil, false, nil
+	if s.tokenHead >= len(s.tokens) {
+		return queuedToken{}, false, nil
 	}
-	tok := s.tokens[0]
-	s.tokens = s.tokens[1:]
+	tok := s.tokens[s.tokenHead]
+	s.tokens[s.tokenHead] = queuedToken{}
+	s.tokenHead++
+	if s.tokenHead == len(s.tokens) {
+		slack := tokenQueueFrontSlack
+		if cap(s.tokens) < slack {
+			slack = cap(s.tokens)
+		}
+		s.tokens = s.tokens[:slack]
+		s.tokenHead = slack
+	} else if s.tokenHead >= tokenQueueCompactThreshold && s.tokenHead*2 >= len(s.tokens) {
+		active := len(s.tokens) - s.tokenHead
+		slack := tokenQueueFrontSlack
+		copy(s.tokens[slack:slack+active], s.tokens[s.tokenHead:])
+		clear(s.tokens[slack+active:])
+		s.tokens = s.tokens[:slack+active]
+		s.tokenHead = slack
+	}
 	s.tokenAvailable = false
 	s.tokensParsed++
 	if tok.kind == tokenStreamEnd {
 		s.streamEndProduced = true
 	}
-	return &tok, true, nil
+	return tok, true, nil
 }
 
 func (s *scanner) fetchMoreTokens() *scanError {
 	for {
 		needMore := false
-		if len(s.tokens) == 0 {
+		qLen := s.queueLen()
+		if qLen == 0 {
 			needMore = true
 		} else {
 			if err := s.staleSimpleKeys(); err != nil {
@@ -194,7 +220,7 @@ func (s *scanner) fetchMoreTokens() *scanError {
 				needMore = true
 			}
 		}
-		if len(s.tokens) > 0 {
+		if s.queueLen() > 0 {
 			lastKind := s.tokens[len(s.tokens)-1].kind
 			if lastKind == tokenDocumentEnd || lastKind == tokenDocumentStart {
 				break
@@ -227,7 +253,7 @@ func (s *scanner) fetchNextTokenImpl() *scanError {
 		if err != nil {
 			return err
 		}
-		if outcome.sawComment && len(s.tokens) > 0 {
+		if outcome.sawComment && s.queueLen() > 0 {
 			return nil
 		}
 		if !outcome.sawComment {
@@ -535,13 +561,24 @@ func (s *scanner) readBreak(dst *[]byte) {
 }
 
 func (s *scanner) insertToken(pos int, tok queuedToken) {
-	oldLen := len(s.tokens)
-	if pos > oldLen {
+	qLen := len(s.tokens) - s.tokenHead
+	if pos < 0 || pos > qLen {
 		panic("insertToken position out of bounds")
 	}
+	if pos == 0 && s.tokenHead > 0 {
+		s.tokenHead--
+		s.tokens[s.tokenHead] = tok
+		return
+	}
+	if pos == qLen {
+		s.tokens = append(s.tokens, tok)
+		return
+	}
+	rawPos := s.tokenHead + pos
+	oldLen := len(s.tokens)
 	s.tokens = append(s.tokens, queuedToken{})
-	copy(s.tokens[pos+1:], s.tokens[pos:oldLen])
-	s.tokens[pos] = tok
+	copy(s.tokens[rawPos+1:], s.tokens[rawPos:oldLen])
+	s.tokens[rawPos] = tok
 }
 
 func (s *scanner) simpleKeyTokenIndex(key *simpleKey, errorMark Marker) (int, *scanError) {
@@ -549,7 +586,7 @@ func (s *scanner) simpleKeyTokenIndex(key *simpleKey, errorMark Marker) (int, *s
 		return 0, newScanError(errorMark, scanErrInvalidSimpleKey)
 	}
 	tokenIndex := key.tokenNumber - s.tokensParsed
-	if tokenIndex > len(s.tokens) {
+	if tokenIndex > s.queueLen() {
 		return 0, newScanError(errorMark, scanErrInvalidSimpleKey)
 	}
 	return tokenIndex, nil
@@ -677,7 +714,7 @@ func (s *scanner) fetchDirective() *scanError {
 	}
 	s.disallowSimpleKey()
 
-	tokenIndex := len(s.tokens)
+	tokenIndex := s.queueLen()
 	tok, err := s.scanDirective()
 	if err != nil {
 		return err
@@ -1244,7 +1281,7 @@ func (s *scanner) fetchFlowCollectionStart(tok tokenKind) *scanError {
 		s.implicitFlowMappingStates = append(s.implicitFlowMappingStates, implicitMappingState{})
 	}
 
-	tokenIndex := len(s.tokens)
+	tokenIndex := s.queueLen()
 	if _, err := s.skipWsToEol(skipTabsYes); err != nil {
 		return err
 	}
@@ -1293,7 +1330,7 @@ func (s *scanner) fetchFlowCollectionEnd(tok tokenKind, expectedOpen, actualClos
 	startMark := s.mark
 	s.skipNonBlank()
 	endMark := s.mark
-	tokenIndex := len(s.tokens)
+	tokenIndex := s.queueLen()
 	if _, err := s.skipWsToEol(skipTabsYes); err != nil {
 		return err
 	}
@@ -1322,7 +1359,7 @@ func (s *scanner) fetchFlowEntry() *scanError {
 	startMark := s.mark
 	s.skipNonBlank()
 	endMark := s.mark
-	tokenIndex := len(s.tokens)
+	tokenIndex := s.queueLen()
 	if _, err := s.skipWsToEol(skipTabsYes); err != nil {
 		return err
 	}
@@ -1364,7 +1401,7 @@ func (s *scanner) fetchBlockEntry() *scanError {
 	if err := s.rollIndent(mark.col, nil, tokenBlockSequenceStart, mark); err != nil {
 		return err
 	}
-	tokenIndex := len(s.tokens)
+	tokenIndex := s.queueLen()
 	ws, err := s.skipWsToEol(skipTabsYes)
 	if err != nil {
 		return err
@@ -1424,7 +1461,7 @@ func (s *scanner) fetchDocumentIndicator(t tokenKind) *scanError {
 func (s *scanner) fetchBlockScalar(literal bool) *scanError {
 	s.saveSimpleKey()
 	s.allowSimpleKey()
-	tokenIndex := len(s.tokens)
+	tokenIndex := s.queueLen()
 	tok, err := s.scanBlockScalar(literal)
 	if err != nil {
 		return err
@@ -1684,7 +1721,7 @@ func (s *scanner) fetchFlowScalar(single bool) *scanError {
 	s.saveSimpleKey()
 	s.disallowSimpleKey()
 
-	tokenIndex := len(s.tokens)
+	tokenIndex := s.queueLen()
 	tok, err := s.scanFlowScalar(single)
 	if err != nil {
 		return err
@@ -2067,7 +2104,7 @@ func (s *scanner) resolveFlowScalarEscapeSequence(startMark *Marker) (rune, *sca
 func (s *scanner) fetchPlainScalar() *scanError {
 	s.saveSimpleKey()
 	s.disallowSimpleKey()
-	tokenIndex := len(s.tokens)
+	tokenIndex := s.queueLen()
 	tok, err := s.scanPlainScalar()
 	if err != nil {
 		return err
@@ -2271,7 +2308,7 @@ func (s *scanner) fetchKey() *scanError {
 	}
 	s.skipNonBlank()
 	endMark := s.mark
-	tokenIndex := len(s.tokens)
+	tokenIndex := s.queueLen()
 	s.explicitKeyTabCheckPending = false
 	if s.flowLevel == 0 {
 		stoppedAfterComment, err := s.skipYamlWhitespace()
@@ -2314,15 +2351,16 @@ func (s *scanner) fetchValue() *scanError {
 	var trailingTokens []queuedToken
 	foundTabs := false
 	if look := s.input.lookCh(); look == ' ' || look == '\t' {
-		trailingTokenIndex := len(s.tokens)
+		trailingRawIndex := len(s.tokens)
 		status, err := s.skipWsToEol(skipTabsYes)
 		if err != nil {
 			return err
 		}
 		foundTabs = status.foundTabs()
-		if trailingTokenIndex < len(s.tokens) {
-			trailingTokens = append(trailingTokens, s.tokens[trailingTokenIndex:]...)
-			s.tokens = s.tokens[:trailingTokenIndex]
+		if trailingRawIndex < len(s.tokens) {
+			trailingTokens = append(trailingTokens, s.tokens[trailingRawIndex:]...)
+			clear(s.tokens[trailingRawIndex:])
+			s.tokens = s.tokens[:trailingRawIndex]
 		}
 	}
 
@@ -2397,8 +2435,8 @@ func (s *scanner) validateFlowKeyIndentation(key *simpleKey, tokenIndex int, col
 	}
 	blockIndent := s.flowBlockIndent()
 	underIndented := key.mark.col <= blockIndent || colon.col <= blockIndent
-	for i := tokenIndex; i < len(s.tokens); i++ {
-		tok := &s.tokens[i]
+	for i := tokenIndex; i < s.queueLen(); i++ {
+		tok := &s.tokens[s.tokenHead+i]
 		if tok.span.start.col <= blockIndent {
 			underIndented = true
 		}
@@ -2506,7 +2544,7 @@ func (s *scanner) saveSimpleKey() {
 				mark:        s.mark,
 				possible:    true,
 				required:    required,
-				tokenNumber: s.tokensParsed + len(s.tokens),
+				tokenNumber: s.tokensParsed + s.queueLen(),
 			}
 			if s.firstSimpleKey < 0 {
 				s.firstSimpleKey = s.flowLevel

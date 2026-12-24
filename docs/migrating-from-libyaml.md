@@ -126,7 +126,28 @@ out, err := yaml.Marshal(&cfg)
   discarded as in default `yaml.v3` `Unmarshal`; when an input file carries
   known metadata or schema-version fields that the domain struct omits, decode
   into an explicit wire struct that models those fields (or into `any` /
-  `Document`) and project afterward.
+  `Document`) and project afterward:
+
+```go
+// Domain type omits the file-level version key.
+type ServiceConfig struct {
+    Name string `yaml:"name"`
+    Port int    `yaml:"port"`
+}
+
+// Explicit wire type models allowed extra keys while keeping unintended keys rejected.
+type serviceConfigWire struct {
+    Version string `yaml:"version"`
+    Name    string `yaml:"name"`
+    Port    int    `yaml:"port"`
+}
+
+var wire serviceConfigWire
+if err := yaml.Unmarshal(rawBytes, &wire); err != nil {
+    return err
+}
+cfg := ServiceConfig{Name: wire.Name, Port: wire.Port}
+```
 
 ### TypeScript (`js-yaml` → `@3leaps/yamlprims`)
 

@@ -8,6 +8,20 @@ and package releases adhere to [Semantic Versioning](https://semver.org/spec/v2.
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-23
+
+Go allocation and throughput tuning patch release (`SPEC_VERSION` `1.9`); Rust, native TypeScript, Python, and CLI runtime sources are unchanged from `v0.5.1` apart from version strings. See [docs/releases/v0.5.2.md](docs/releases/v0.5.2.md).
+
+### Added
+
+- Added `scripts/crosscheck-jcs.sh` (`make crosscheck-jcs`) verifying four-way byte-for-byte cross-binding agreement across Rust, pure Go, native TypeScript, and the installed Python `cp310-abi3` wheel on the 75 `jcs-rfc8785-v0` cases in `3leaps/structcorpus` commit `5421b5b1bcb26c817d42c52df4ea6fd99e598ca0`.
+- Added Go tests for scanner queue reuse and compaction, concurrent mapping readers under `-race`, forced 64-bit hash collisions across primary and overflow slots, value-copy detach restoration, and chunked `SipHash` equivalence, plus a Go wire-struct projection example in `docs/migrating-from-libyaml.md`.
+
+### Changed
+
+- Reused Go scanner token queue storage within each load via an explicit head index, front slack, bounded compaction, and popped-slot clearing, and stored parser lookahead tokens and event-end markers inline by value (`yaml/internal/engine`).
+- Kept Go mappings up to eight entries unindexed with linear `KeyEq` checks, replaced per-key index slices on larger mappings with a primary `map[uint64]int` and lazy collision overflow map while keeping read lookups mutation-free, kept scalar key hashing and equality off the heap, chunked `SipHash` string writes, stored loader node state and pending mapping keys by value, and checked valid UTF-8 inputs with `utf8.Valid` before error-location scanning (`yaml`, `yaml/internal/engine`).
+
 ## [0.5.1] - 2026-12-22
 
 Documentation and benchmark-evidence patch release with no engine or binding runtime changes from `v0.5.0` (`SPEC_VERSION` `1.9`). See [docs/releases/v0.5.1.md](docs/releases/v0.5.1.md).
@@ -180,7 +194,8 @@ The library contract is still `spec-v1.6`; the in-tree specification text is the
 - Conformance qualification against `conformance/pins/pin-c8b7421.json` (`structcorpus` `c8b7421b9e2473a9a7f37d04e3acfd5f552a2f99`, 19 profile rows across `spec-v1.0` through `spec-v1.4`, `61,360` corpus cases / `90,982` expectations) and 154 in-repo differential conformance vectors (`conformance/vectors/cases.jsonl`).
 - Dual-track signed release, packaging, and provenance verification workflows and scripts (`.github/workflows/release.yml`, `.github/workflows/crates-verify.yml`, `.github/workflows/registry-publish.yml`, `scripts/release-*.sh`, `scripts/release-*.py`, `scripts/check-packages.sh`, `scripts/deps-check.sh`, `scripts/doctor.py`) supporting OpenPGP + Minisign release signing, zero-compile `crates.io` publication, and OIDC Trusted Publishing with PyPI PEP 740 and npm Sigstore provenance verification.
 
-[Unreleased]: https://github.com/3leaps/yamlprims/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/3leaps/yamlprims/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/3leaps/yamlprims/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/3leaps/yamlprims/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/3leaps/yamlprims/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/3leaps/yamlprims/compare/v0.3.1...v0.4.0

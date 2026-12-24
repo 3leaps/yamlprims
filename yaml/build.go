@@ -78,11 +78,12 @@ type pendingKey struct {
 }
 
 type openFrame struct {
-	kind      openKind
-	seqItems  []Node
-	mapVal    *Mapping
-	directive *mergeDirectiveSlot
-	pending   *pendingKey
+	kind       openKind
+	seqItems   []Node
+	mapVal     *Mapping
+	directive  *mergeDirectiveSlot
+	pending    pendingKey
+	hasPending bool
 
 	anchor    int
 	class     tagClass
@@ -434,11 +435,13 @@ func (l *loader) loadStream(single bool, allowEmptySingle bool) ([]Document, *Er
 
 func (l *loader) node(base int) (built, *Error) {
 	var stack []openFrame
-	var curBuilt *built
+	var curBuilt built
+	hasCurBuilt := false
 	for {
-		if curBuilt != nil {
-			b := *curBuilt
-			curBuilt = nil
+		if hasCurBuilt {
+			b := curBuilt
+			curBuilt = built{}
+			hasCurBuilt = false
 			if len(stack) == 0 {
 				return b, nil
 			}
@@ -457,7 +460,7 @@ func (l *loader) node(base int) (built, *Error) {
 				}
 				ends = pEv.Kind == engine.EventSequenceEnd
 			case openMap:
-				if top.pending == nil {
+				if !top.hasPending {
 					pEv, _, err := l.peek()
 					if err != nil {
 						return built{}, err
@@ -472,14 +475,15 @@ func (l *loader) node(base int) (built, *Error) {
 				if err != nil {
 					return built{}, err
 				}
-				curBuilt = &closed
+				curBuilt = closed
+				hasCurBuilt = true
 				continue
 			}
 			if top.kind == openSeq {
 				l.path = append(l.path, PathIndex(len(top.seqItems)))
 			}
 		}
-		inMapKey := len(stack) > 0 && stack[len(stack)-1].kind == openMap && stack[len(stack)-1].pending == nil
+		inMapKey := len(stack) > 0 && stack[len(stack)-1].kind == openMap && !stack[len(stack)-1].hasPending
 		st, err := l.start(base+len(stack), inMapKey)
 		if err != nil {
 			return built{}, err
@@ -487,8 +491,8 @@ func (l *loader) node(base int) (built, *Error) {
 		if st.isOpen {
 			stack = append(stack, st.open)
 		} else {
-			b := st.leaf
-			curBuilt = &b
+			curBuilt = st.leaf
+			hasCurBuilt = true
 		}
 	}
 }
@@ -701,7 +705,7 @@ func (l *loader) accept(o *openFrame, b built) *Error {
 		return nil
 
 	case openMap:
-		if o.pending == nil {
+		if !o.hasPending {
 			k := b
 			l.settleEmpty(&k.node, o.floor)
 			keyEnd := o.floor
@@ -759,7 +763,7 @@ func (l *loader) accept(o *openFrame, b built) *Error {
 				keyNode.value = StringValue("<<")
 			}
 			l.path = append(l.path, PathKey(keyNode.value.Clone()))
-			o.pending = &pendingKey{
+			o.pending = pendingKey{
 				node:        keyNode,
 				count:       k.count,
 				weight:      k.weight,
@@ -769,11 +773,13 @@ func (l *loader) accept(o *openFrame, b built) *Error {
 				keyUse:      keyUse,
 				isDirective: isDirective,
 			}
+			o.hasPending = true
 			return nil
 		}
 
-		k := *o.pending
-		o.pending = nil
+		k := o.pending
+		o.pending = pendingKey{}
+		o.hasPending = false
 		v := b
 		if len(l.path) > 0 {
 			l.path = l.path[:len(l.path)-1]

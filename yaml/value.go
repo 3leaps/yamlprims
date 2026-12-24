@@ -523,10 +523,28 @@ type MappingEntry struct {
 	Value Node
 }
 
+const mappingLinearThreshold = 8
+
+// mappingHashOverrideHook is a test-only hook allowing unit tests to force
+// deterministic 64-bit hash collisions across unequal keys. Always nil in production.
+var mappingHashOverrideHook func(Value) (uint64, bool)
+
 type mappingState struct {
-	owner   *Mapping
-	count   int
-	buckets map[uint64][]int
+	owner    *Mapping
+	count    int
+	buckets  map[uint64]int
+	overflow map[uint64][]int
+}
+
+func (s *mappingState) indexEntry(hash uint64, idx int) {
+	if _, exists := s.buckets[hash]; !exists {
+		s.buckets[hash] = idx
+		return
+	}
+	if s.overflow == nil {
+		s.overflow = make(map[uint64][]int, 2)
+	}
+	s.overflow[hash] = append(s.overflow[hash], idx)
 }
 
 // Mapping is an ordered YAML mapping with randomized hash-indexed key lookup
@@ -582,10 +600,12 @@ func NewMapping() *Mapping {
 func NewMappingWithCapacity(cap int) *Mapping {
 	s0, s1 := nextMappingSeeds()
 	var entries []MappingEntry
-	var buckets map[uint64][]int
+	var buckets map[uint64]int
 	if cap > 0 {
 		entries = make([]MappingEntry, 0, cap)
-		buckets = make(map[uint64][]int, cap)
+		if cap > mappingLinearThreshold {
+			buckets = make(map[uint64]int, cap)
+		}
 	}
 	m := &Mapping{
 		entries: entries,
@@ -610,24 +630,22 @@ func (m *Mapping) ensureOwned() {
 
 func (m *Mapping) detach() {
 	var entries []MappingEntry
-	var buckets map[uint64][]int
+	st := &mappingState{
+		owner: m,
+	}
 	if len(m.entries) > 0 {
 		entries = make([]MappingEntry, len(m.entries), len(m.entries)+1)
 		copy(entries, m.entries)
-		buckets = make(map[uint64][]int, len(entries))
-		for idx := range entries {
-			h := m.hashValue(entries[idx].Key.value)
-			buckets[h] = append(buckets[h], idx)
+		st.count = len(entries)
+		if len(entries) > mappingLinearThreshold {
+			st.buckets = make(map[uint64]int, len(entries))
+			for idx := range entries {
+				st.indexEntry(m.hashValue(entries[idx].Key.value), idx)
+			}
 		}
-	} else {
-		buckets = make(map[uint64][]int, 4)
 	}
 	m.entries = entries
-	m.state = &mappingState{
-		owner:   m,
-		count:   len(entries),
-		buckets: buckets,
-	}
+	m.state = st
 }
 
 func (m *Mapping) freezeView() *Mapping {
@@ -726,25 +744,53 @@ func (m *Mapping) insertNewOwned(key, value Node) *InsertError {
 	return m.insertNew(key, value)
 }
 
+func (m *Mapping) findIndexedKey(hash uint64, key Value) (int, bool) {
+	firstIdx, exists := m.state.buckets[hash]
+	if !exists {
+		return -1, false
+	}
+	if firstIdx >= 0 && firstIdx < len(m.entries) && KeyEq(m.entries[firstIdx].Key.value, key) {
+		return firstIdx, true
+	}
+	if m.state.overflow != nil {
+		for _, idx := range m.state.overflow[hash] {
+			if idx >= 0 && idx < len(m.entries) && KeyEq(m.entries[idx].Key.value, key) {
+				return idx, true
+			}
+		}
+	}
+	return -1, false
+}
+
 func (m *Mapping) insertNew(key, value Node) *InsertError {
 	m.ensureOwned()
 	if containsNaN(key.value) {
 		return &InsertError{Kind: InsertErrorInvalidKey}
 	}
-	hash := m.hashValue(key.value)
 	if m.state.buckets != nil {
-		for _, idx := range m.state.buckets[hash] {
-			if idx >= 0 && idx < len(m.entries) && KeyEq(m.entries[idx].Key.value, key.value) {
-				return &InsertError{Kind: InsertErrorDuplicate, Existing: m.entries[idx].Key}
-			}
+		hash := m.hashValue(key.value)
+		if dupIdx, found := m.findIndexedKey(hash, key.value); found {
+			return &InsertError{Kind: InsertErrorDuplicate, Existing: m.entries[dupIdx].Key}
 		}
-	} else {
-		m.state.buckets = make(map[uint64][]int, 4)
+		idx := len(m.entries)
+		m.entries = append(m.entries, MappingEntry{Key: key, Value: value})
+		m.state.count = len(m.entries)
+		m.state.indexEntry(hash, idx)
+		return nil
 	}
-	idx := len(m.entries)
+	for i := 0; i < len(m.entries); i++ {
+		if KeyEq(m.entries[i].Key.value, key.value) {
+			return &InsertError{Kind: InsertErrorDuplicate, Existing: m.entries[i].Key}
+		}
+	}
 	m.entries = append(m.entries, MappingEntry{Key: key, Value: value})
 	m.state.count = len(m.entries)
-	m.state.buckets[hash] = append(m.state.buckets[hash], idx)
+	if len(m.entries) > mappingLinearThreshold {
+		m.state.buckets = make(map[uint64]int, len(m.entries)*2)
+		for i := 0; i < len(m.entries); i++ {
+			m.state.indexEntry(m.hashValue(m.entries[i].Key.value), i)
+		}
+	}
 	return nil
 }
 
@@ -760,11 +806,9 @@ func (m *Mapping) GetValue(key Value) (*Node, bool) {
 	}
 	if m.state != nil && m.state.buckets != nil {
 		hash := m.hashValue(key)
-		for _, idx := range m.state.buckets[hash] {
-			if idx >= 0 && idx < len(m.entries) && KeyEq(m.entries[idx].Key.value, key) {
-				cp := m.entries[idx].Value
-				return &cp, true
-			}
+		if idx, found := m.findIndexedKey(hash, key); found {
+			cp := m.entries[idx].Value
+			return &cp, true
 		}
 		return nil, false
 	}
@@ -779,11 +823,73 @@ func (m *Mapping) GetValue(key Value) (*Node, bool) {
 
 // ContainsValue reports whether key exists in m under KeyEq.
 func (m *Mapping) ContainsValue(key Value) bool {
-	_, ok := m.GetValue(key)
-	return ok
+	if m == nil || len(m.entries) == 0 || containsNaN(key) {
+		return false
+	}
+	if m.state != nil && m.state.buckets != nil {
+		hash := m.hashValue(key)
+		_, found := m.findIndexedKey(hash, key)
+		return found
+	}
+	for i := range m.entries {
+		if KeyEq(m.entries[i].Key.value, key) {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Mapping) hashValue(v Value) uint64 {
+	if mappingHashOverrideHook != nil {
+		if h, ok := mappingHashOverrideHook(v); ok {
+			return h
+		}
+	}
+	var h sipHasher
+	h.init(m.seed0, m.seed1)
+	switch v.kind {
+	case ValueKindNull:
+		h.writeByte(0)
+		return h.finish()
+	case ValueKindBool:
+		h.writeByte(1)
+		if v.b {
+			h.writeByte(1)
+		} else {
+			h.writeByte(0)
+		}
+		return h.finish()
+	case ValueKindInt:
+		h.writeByte(2)
+		if v.i.negative {
+			h.writeByte(1)
+		} else {
+			h.writeByte(0)
+		}
+		h.writeUint64(v.i.hi)
+		h.writeUint64(v.i.lo)
+		return h.finish()
+	case ValueKindFloat:
+		h.writeByte(3)
+		if v.f == 0 {
+			h.writeUint64(0)
+		} else if math.IsNaN(v.f) {
+			h.writeUint64(0x7ff8000000000000)
+		} else {
+			h.writeUint64(math.Float64bits(v.f))
+		}
+		return h.finish()
+	case ValueKindString:
+		h.writeByte(4)
+		h.writeString(v.s)
+		return h.finish()
+	default:
+		return m.hashCompoundValue(v)
+	}
+}
+
+//go:noinline
+func (m *Mapping) hashCompoundValue(v Value) uint64 {
 	var h sipHasher
 	h.init(m.seed0, m.seed1)
 	keyHash(&v, &h)
@@ -1046,7 +1152,9 @@ func cloneNodeShallow(src *Node, tasks *[]nodeCloneTask, rebuilds *[]mapBucketRe
 		cp.state.count = len(cp.entries)
 		cp.state.owner = nil
 		if len(m.entries) > 0 {
-			*rebuilds = append(*rebuilds, mapBucketRebuildTask{m: cp})
+			if len(m.entries) > mappingLinearThreshold {
+				*rebuilds = append(*rebuilds, mapBucketRebuildTask{m: cp})
+			}
 			for idx := len(m.entries) - 1; idx >= 0; idx-- {
 				*tasks = append(*tasks,
 					nodeCloneTask{dst: &cp.entries[idx].Value, src: &m.entries[idx].Value},
@@ -1084,6 +1192,15 @@ func cloneNodeShallow(src *Node, tasks *[]nodeCloneTask, rebuilds *[]mapBucketRe
 
 // Clone returns a deep copy of v using an explicit heap worklist.
 func (v Value) Clone() Value {
+	switch v.kind {
+	case ValueKindNull, ValueKindBool, ValueKindInt, ValueKindString:
+		return v
+	case ValueKindFloat:
+		if math.IsNaN(v.f) {
+			return Value{kind: ValueKindFloat, f: canonicalNaN()}
+		}
+		return v
+	}
 	rootSrc := Node{value: v}
 	rootDst := rootSrc.Clone()
 	return rootDst.value
@@ -1193,11 +1310,10 @@ func (n Node) Clone() Node {
 	for i := len(rebuilds) - 1; i >= 0; i-- {
 		m := rebuilds[i].m
 		if m.state.buckets == nil {
-			m.state.buckets = make(map[uint64][]int, len(m.entries))
+			m.state.buckets = make(map[uint64]int, len(m.entries))
 		}
 		for idx := range m.entries {
-			h := m.hashValue(m.entries[idx].Key.value)
-			m.state.buckets[h] = append(m.state.buckets[h], idx)
+			m.state.indexEntry(m.hashValue(m.entries[idx].Key.value), idx)
 		}
 	}
 	return root
@@ -1287,6 +1403,12 @@ func (d Document) ExplicitStart() bool {
 }
 
 func containsNaN(root Value) bool {
+	switch root.kind {
+	case ValueKindNull, ValueKindBool, ValueKindInt, ValueKindString:
+		return false
+	case ValueKindFloat:
+		return math.IsNaN(root.f)
+	}
 	stack := []Value{root}
 	for len(stack) > 0 {
 		v := stack[len(stack)-1]
@@ -1324,6 +1446,27 @@ func containsNaN(root Value) bool {
 //     (k, v) in a is present in b with KeyEq(v, b[k])
 //   - Spans, Via, and TagStart are ignored.
 func KeyEq(a, b Value) bool {
+	if a.kind != b.kind {
+		return false
+	}
+	switch a.kind {
+	case ValueKindNull:
+		return true
+	case ValueKindBool:
+		return a.b == b.b
+	case ValueKindInt:
+		return a.i == b.i
+	case ValueKindFloat:
+		if math.IsNaN(a.f) || math.IsNaN(b.f) {
+			return false
+		}
+		if a.f == 0 && b.f == 0 {
+			return true
+		}
+		return math.Float64bits(a.f) == math.Float64bits(b.f)
+	case ValueKindString:
+		return a.s == b.s
+	}
 	type pair struct {
 		a, b Value
 	}
@@ -1569,16 +1712,38 @@ func (s *sipHasher) writeByte(b byte) {
 }
 
 func (s *sipHasher) writeUint64(x uint64) {
-	var b [8]byte
-	binary.LittleEndian.PutUint64(b[:], x)
-	for i := 0; i < 8; i++ {
-		s.writeByte(b[i])
+	s.length += 8
+	if s.nbuf == 0 {
+		s.v3 ^= x
+		s.round()
+		s.v0 ^= x
+		return
 	}
+	shift := 8 * s.nbuf
+	block := s.buf | (x << shift)
+	s.v3 ^= block
+	s.round()
+	s.v0 ^= block
+	s.buf = x >> (64 - shift)
 }
 
 func (s *sipHasher) writeString(str string) {
-	s.writeUint64(uint64(len(str)))
-	for i := 0; i < len(str); i++ {
+	n := len(str)
+	s.writeUint64(uint64(n))
+	i := 0
+	for i+8 <= n {
+		w := uint64(str[i]) |
+			uint64(str[i+1])<<8 |
+			uint64(str[i+2])<<16 |
+			uint64(str[i+3])<<24 |
+			uint64(str[i+4])<<32 |
+			uint64(str[i+5])<<40 |
+			uint64(str[i+6])<<48 |
+			uint64(str[i+7])<<56
+		s.writeUint64(w)
+		i += 8
+	}
+	for ; i < n; i++ {
 		s.writeByte(str[i])
 	}
 }

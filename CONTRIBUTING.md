@@ -62,7 +62,10 @@ These targets do not install or upgrade tools automatically. Executable paths ca
 with `PYTHON`, `ACTIONLINT`, `GONEAT`, `SHELLCHECK`, `YAMLFMT` and `YAMLLINT` Make
 variables. `make check` and `make test-docs` do not require goneat, the yamlprims release CLI or lint tools.
 
-Full prepush also checks Rust formatting, all targets, the core tests and
+Full prepush also checks Rust formatting, all targets, the core tests,
+four-binding cross-check agreement (requiring a sibling `../structcorpus`
+checkout, or `STRUCTCORPUS_ROOT`, containing the pinned `structcorpus` commit;
+standalone `make crosscheck-jcs` skips when absent) and
 qualification-script failure propagation. Install a Rust toolchain meeting the
 `rust-version = "1.88.0"` MSRV in `Cargo.toml`; MSRV validation uses Rust 1.88.0
 separately. Run `make check-rust test-rust test-conformance-tools` for runtime

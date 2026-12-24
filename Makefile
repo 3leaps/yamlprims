@@ -21,7 +21,7 @@ SHELL_SOURCES := $(wildcard scripts/*.sh tests/release/*.sh conformance/*.sh)
 
 .PHONY: all help prepush precommit pr-final check-tooling lint-workflows
 .PHONY: check test-docs lint lint-shell lint-yaml fmt-yaml fmt fmt-check
-.PHONY: test-rust check-rust msrv-check check-go test-go test-go-race crosscheck yaml-test-suite fuzz-replay fuzz-smoke fuzz-differential test-fuzz-tooling python-check ts-check ts-runtime-gate test-conformance-tools build clean
+.PHONY: test-rust check-rust msrv-check check-go test-go test-go-race crosscheck crosscheck-jcs crosscheck-jcs-required yaml-test-suite fuzz-replay fuzz-smoke fuzz-differential test-fuzz-tooling python-check ts-check ts-runtime-gate test-conformance-tools build clean
 .PHONY: version spec-version version-check check-packages deps-check deny vulncheck
 .PHONY: workflow-pin jq-portability content-check host-path-check surface-scan doctor
 .PHONY: test-release-tag-controls release-tooling-test release-check release-github-preflight
@@ -39,6 +39,7 @@ all: check
 help:
 	@echo "make check-rust test-rust Check and test the Rust baseline"
 	@echo "make check-go test-go test-go-race crosscheck Check, test, and crosscheck the pure-Go twin"
+	@echo "make crosscheck-jcs Run four-binding JCS agreement check (uses ../structcorpus or STRUCTCORPUS_ROOT)"
 	@echo "make yaml-test-suite Run the pinned yaml-test-suite (data-2022-01-17) against Rust and Go"
 	@echo "make test-conformance-tools Test qualification failure propagation"
 	@echo "make prepush Run full local gates (Unix, installed tools required)"
@@ -83,6 +84,12 @@ test-go-race:
 crosscheck:
 	bash scripts/crosscheck.sh
 
+crosscheck-jcs:
+	bash scripts/crosscheck-jcs.sh
+
+crosscheck-jcs-required:
+	YAMLPRIMS_REQUIRE_JCS_CORPUS=1 bash scripts/crosscheck-jcs.sh
+
 yaml-test-suite:
 	bash scripts/yaml-test-suite.sh
 
@@ -121,7 +128,7 @@ prepush:
 		--require "$(SHELLCHECK)" --require bash --require git --require gpg --require "$(GO)" --require npm --require "$(MAKE)"
 	$(MAKE) lint test-docs lint-workflows
 	$(MAKE) deps-check content-check jq-portability version-check workflow-pin
-	$(MAKE) check-rust test-rust check-go test-go test-go-race crosscheck ts-check python-check test-conformance-tools
+	$(MAKE) check-rust test-rust check-go test-go test-go-race crosscheck crosscheck-jcs-required ts-check python-check test-conformance-tools
 	$(MAKE) fuzz-replay test-fuzz-tooling
 	$(MAKE) surface-scan
 

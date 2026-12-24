@@ -74,6 +74,15 @@ if check; then echo 'error: accepted a symlink to a home path' >&2; exit 1; fi
 grep -q 'link:1: home directory' "$scratch/out"
 git -C "$repo" update-index --force-remove link
 git -C "$repo" commit -qm 'drop link'
+# Git replacement refs (refs/replace/*) cannot mask a committed leak.
+plant "token gh""p_$(printf 'D%.0s' $(seq 1 24))"
+leaked_blob="$(git --no-replace-objects -C "$repo" rev-parse HEAD:f.txt)"
+clean_blob="$(printf 'clean replacement\n' | git -C "$repo" hash-object -w --stdin)"
+git -C "$repo" replace -f "$leaked_blob" "$clean_blob"
+if check; then echo 'error: git replace masked a committed token' >&2; exit 1; fi
+grep -q 'GitHub token' "$scratch/out"
+git -C "$repo" replace -d "$leaked_blob" >/dev/null
+plant 'clean'
 # Another ref can be checked.
 check_ref() { "${PYTHON:-python3}" -I -B "$root/scripts/content-check.py" "$repo" "$1" >"$scratch/out" 2>&1; }
 if check_ref HEAD~1; then echo 'error: the earlier ref with a symlink passed' >&2; exit 1; fi
